@@ -21,10 +21,10 @@
 """Steam Controller userland driver: USB access and input decoding."""
 
 import contextlib
-from collections import namedtuple
+from collections import deque, namedtuple
 from enum import IntEnum
 from struct import pack, unpack
-from threading import Timer
+from threading import Event, Thread
 from time import sleep, time
 
 import usb1
@@ -128,9 +128,10 @@ class SteamController:
         """
         self._handle = None
         self._timer = None
+        self._timer_stop = Event()
         self._cb = callback
         self._cb_args = callback_args
-        self._cmsg = []
+        self._cmsg = deque()
         self._ctx = usb1.USBContext()
         self._transfer_list = []
         self.keep_alive = keep_alive
@@ -193,15 +194,13 @@ class SteamController:
         self._transfer_list.append(transfer)
 
         self._period = LPERIOD
-
-        if self._pid == 0x1102:
-            self._timer = Timer(LPERIOD, self._callbackTimer)
-            self._timer.start()
-        else:
-            self._timer = None
-
         self._tup = None
         self._lastusb = time()
+
+        # The wired controller only reports changes: replay the last input
+        # periodically so time based effects (mouse inertia...) keep running.
+        if self._pid == 0x1102:
+            self._start_timer()
 
         # Disable Haptic auto feedback
 
@@ -215,6 +214,7 @@ class SteamController:
         self._ctx.handleEvents()
 
     def _close(self):
+        self._stop_timer()
         if self._handle:
             self._sendControl(EXITCMD)
             self._handle.releaseInterface(self._number)
@@ -223,22 +223,21 @@ class SteamController:
             self._handle = None
 
     def __del__(self):
-        self._close()
+        if hasattr(self, '_timer_stop'):
+            self._close()
 
     def _sendControl(self, data, timeout=0):
-        zeros = b'\x00' * (64 - len(data))
-
         self._handle.controlWrite(
             request_type=0x21,
             request=0x09,
             value=0x0300,
             index=self._ccidx,
-            data=data + zeros,
+            data=data.ljust(64, b'\x00'),
             timeout=timeout,
         )
 
     def addExit(self):
-        self._cmsg.insert(0, EXITCMD)
+        self._cmsg.appendleft(EXITCMD)
 
     def addFeedback(self, position, amplitude=128, period=0, count=1):
         """
@@ -249,7 +248,7 @@ class SteamController:
         @param int period       signal period from 0 to 65535
         @param int count        number of period to play
         """
-        self._cmsg.insert(0, pack('<BBBHHH', 0x8F, 0x07, position, amplitude, period, count))
+        self._cmsg.appendleft(pack('<BBBHHH', 0x8F, 0x07, position, amplitude, period, count))
 
     def _processReceivedData(self, transfer):
         """Private USB async Rx function"""
@@ -279,20 +278,27 @@ class SteamController:
         else:
             self._cb(self, self._tup)
 
+    def _start_timer(self):
+        self._stop_timer()
+        self._timer_stop = Event()
+        self._timer = Thread(target=self._timer_loop, args=(self._timer_stop,), daemon=True)
+        self._timer.start()
+
+    def _stop_timer(self):
+        self._timer_stop.set()
+        self._timer = None
+
+    def _timer_loop(self, stop):
+        while not stop.wait(self._period):
+            self._callbackTimer()
+
     def _callbackTimer(self):
         elapsed = time() - self._lastusb
-        self._timer.cancel()
 
         if elapsed > DURATION:
             self._period = LPERIOD
 
-        self._timer = Timer(self._period, self._callbackTimer)
-        self._timer.start()
-
-        if self._tup is None:
-            return
-
-        if elapsed < HPERIOD:
+        if self._tup is None or elapsed < HPERIOD:
             return
 
         self._invoke_callback()

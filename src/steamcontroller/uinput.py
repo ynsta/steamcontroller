@@ -22,8 +22,8 @@
 
 """uinput devices (gamepad, mouse, keyboard) backed by the libuinput C helper."""
 
-import _ctypes
 import ctypes
+import functools
 import math
 import os
 import time
@@ -170,6 +170,71 @@ scans = {
 }
 
 
+# uinput_init error codes (see uinput.c)
+_INIT_ERRORS = {
+    -1: 'open /dev/uinput',
+    -2: 'enable key events',
+    -3: 'set key bit',
+    -4: 'enable abs events',
+    -5: 'set abs bit',
+    -6: 'enable rel events',
+    -7: 'set rel bit',
+    -8: 'enable msc events',
+    -9: 'set msc scan bit',
+    -10: 'enable rep events',
+    -11: 'write device description',
+    -12: 'create device',
+}
+
+
+@functools.cache
+def _load_lib():
+    """Load the libuinput helper once and declare its C prototypes."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    possible_paths = [os.path.join(here, 'libuinput' + ext) for ext in get_so_extensions()]
+    path = next((path for path in possible_paths if os.path.exists(path)), None)
+    if not path:
+        raise OSError("Can't find libuinput. searched at:\n {}".format('\n'.join(possible_paths)))
+
+    lib = ctypes.CDLL(path, use_errno=True)
+    u16, s32, c_int = ctypes.c_uint16, ctypes.c_int32, ctypes.c_int
+    u16p, s32p = ctypes.POINTER(u16), ctypes.POINTER(s32)
+    prototypes = {
+        'uinput_init': (
+            c_int,
+            [
+                c_int,
+                u16p,
+                c_int,
+                u16p,
+                s32p,
+                s32p,
+                s32p,
+                s32p,
+                c_int,
+                u16p,
+                c_int,
+                u16,
+                u16,
+                u16,
+                ctypes.c_char_p,
+            ],
+        ),
+        'uinput_key': (None, [c_int, u16, s32]),
+        'uinput_abs': (None, [c_int, u16, s32]),
+        'uinput_rel': (None, [c_int, u16, s32]),
+        'uinput_scan': (None, [c_int, s32]),
+        'uinput_set_delay_period': (None, [c_int, s32, s32]),
+        'uinput_syn': (None, [c_int]),
+        'uinput_destroy': (None, [c_int]),
+    }
+    for name, (restype, argtypes) in prototypes.items():
+        func = getattr(lib, name)
+        func.restype = restype
+        func.argtypes = argtypes
+    return lib
+
+
 class UInput:
     """
     UInput class permits to create an uinput device.
@@ -179,13 +244,16 @@ class UInput:
 
     def __init__(self, vendor, product, version, name, keys, axes, rels, keyboard=False):
         self._lib = None
-        self._k = keys
+        self._k = list(keys)
         if not axes:
             self._a, self._amin, self._amax, self._afuzz, self._aflat = [[]] * 5
         else:
             self._a, self._amin, self._amax, self._afuzz, self._aflat = zip(*axes, strict=True)
 
-        self._r = rels
+        self._r = list(rels)
+        self._managed_keys = frozenset(self._k)
+        self._managed_axes = frozenset(self._a)
+        self._managed_rels = frozenset(self._r)
         self.vendor = vendor
         self.product = product
         self.name = name
@@ -194,70 +262,60 @@ class UInput:
         self._fd = None
 
     def _get_lib(self):
-        if self._lib:
-            return self._lib
-        here = os.path.dirname(os.path.abspath(__file__))
-        possible_paths = [os.path.join(here, 'libuinput' + ext) for ext in get_so_extensions()]
-        lib = next((path for path in possible_paths if os.path.exists(path)), None)
-        if not lib:
-            raise OSError(
-                "Can't find libuinput. searched at:\n {}".format('\n'.join(possible_paths))
-            )
-
-        self._lib = ctypes.CDLL(lib)
+        if not self._lib:
+            self._lib = _load_lib()
         return self._lib
 
     def createDevice(self):
+        """Create the uinput device, raise OSError on failure"""
         lib = self._get_lib()
 
-        c_k = (ctypes.c_uint16 * len(self._k))(*self._k)
-        c_a = (ctypes.c_uint16 * len(self._a))(*self._a)
-        c_amin = (ctypes.c_int32 * len(self._amin))(*self._amin)
-        c_amax = (ctypes.c_int32 * len(self._amax))(*self._amax)
-        c_afuzz = (ctypes.c_int32 * len(self._afuzz))(*self._afuzz)
-        c_aflat = (ctypes.c_int32 * len(self._aflat))(*self._aflat)
-        c_r = (ctypes.c_uint16 * len(self._r))(*self._r)
-        c_vendor = ctypes.c_uint16(self.vendor)
-        c_product = ctypes.c_uint16(self.product)
-        c_version = ctypes.c_uint16(self.version)
-        c_keyboard = ctypes.c_int(self.keyboard)
-        c_name = ctypes.c_char_p(self.name)
+        def array(ctype, values):
+            return (ctype * len(values))(*values)
 
-        self._fd = lib.uinput_init(
-            ctypes.c_int(len(self._k)),
-            c_k,
-            ctypes.c_int(len(self._a)),
-            c_a,
-            c_amin,
-            c_amax,
-            c_afuzz,
-            c_aflat,
-            ctypes.c_int(len(self._r)),
-            c_r,
-            c_keyboard,
-            c_vendor,
-            c_product,
-            c_version,
-            c_name,
+        fd = lib.uinput_init(
+            len(self._k),
+            array(ctypes.c_uint16, self._k),
+            len(self._a),
+            array(ctypes.c_uint16, self._a),
+            array(ctypes.c_int32, self._amin),
+            array(ctypes.c_int32, self._amax),
+            array(ctypes.c_int32, self._afuzz),
+            array(ctypes.c_int32, self._aflat),
+            len(self._r),
+            array(ctypes.c_uint16, self._r),
+            int(self.keyboard),
+            self.vendor,
+            self.product,
+            self.version,
+            self.name,
         )
+        if fd < 0:
+            err = ctypes.get_errno()
+            step = _INIT_ERRORS.get(fd, 'unknown step')
+            raise OSError(
+                err, f'Cannot create uinput device {self.name!r} ({step}): {os.strerror(err)}'
+            )
+        self._fd = fd
 
     def destroyDevice(self):
         if self._fd is not None:
-            lib = self._get_lib()
-            lib.uinput_destroy(self._fd)
+            self._get_lib().uinput_destroy(self._fd)
             self._fd = None
+
+    def _device_fd(self):
+        if self._fd is None:
+            self.createDevice()
+        return self._fd
 
     def keyEvent(self, key, val):
         """
         Generate a key or btn event
 
-        @param int axis         key or btn event (KEY_* or BTN_*)
+        @param int key          key or btn event (KEY_* or BTN_*)
         @param int val          event value
         """
-        if self._fd is None:
-            self.createDevice()
-
-        self._lib.uinput_key(self._fd, ctypes.c_uint16(key), ctypes.c_int32(val))
+        self._get_lib().uinput_key(self._device_fd(), key, val)
 
     def axisEvent(self, axis, val):
         """
@@ -266,22 +324,16 @@ class UInput:
         @param int axis         abs event (ABS_*)
         @param int val          event value
         """
-        if self._fd is None:
-            self.createDevice()
-
-        self._lib.uinput_abs(self._fd, ctypes.c_uint16(axis), ctypes.c_int32(val))
+        self._get_lib().uinput_abs(self._device_fd(), axis, val)
 
     def relEvent(self, rel, val):
         """
-        Generate a rel event (move move)
+        Generate a rel event (mouse move)
 
         @param int rel          rel event (REL_*)
         @param int val          event value
         """
-        if self._fd is None:
-            self.createDevice()
-
-        self._lib.uinput_rel(self._fd, ctypes.c_uint16(rel), ctypes.c_int32(val))
+        self._get_lib().uinput_rel(self._device_fd(), rel, val)
 
     def scanEvent(self, val):
         """
@@ -289,17 +341,11 @@ class UInput:
 
         @param int val          scan event value (scancode)
         """
-        if self._fd is None:
-            self.createDevice()
-
-        self._lib.uinput_scan(self._fd, ctypes.c_int32(val))
+        self._get_lib().uinput_scan(self._device_fd(), val)
 
     def synEvent(self):
         """Generate a syn event"""
-        if self._fd is None:
-            self.createDevice()
-
-        self._lib.uinput_syn(self._fd)
+        self._get_lib().uinput_syn(self._device_fd())
 
     def setDelayPeriod(self, delay, period):
         """
@@ -308,26 +354,20 @@ class UInput:
         @param int delay        delay in ms
         @param int period       period is ms
         """
-        if self._fd is None:
-            self.createDevice()
-
-        self._lib.uinput_set_delay_period(self._fd, ctypes.c_int32(delay), ctypes.c_int32(period))
+        self._get_lib().uinput_set_delay_period(self._device_fd(), delay, period)
 
     def keyManaged(self, ev):
-        return ev in self._k
+        return ev in self._managed_keys
 
     def axisManaged(self, ev):
-        return ev in self._a
+        return ev in self._managed_axes
 
     def relManaged(self, ev):
-        return ev in self._r
+        return ev in self._managed_rels
 
     def __del__(self):
-        if self._lib and self._fd:
-            self._lib.uinput_destroy(self._fd)
-            self._fd = None
-            _ctypes.dlclose(self._lib._handle)
-            self._lib = None
+        if getattr(self, '_fd', None) is not None:
+            self.destroyDevice()
 
 
 class Gamepad(UInput):
@@ -384,7 +424,8 @@ class Mouse(UInput):
 
     DEFAULT_MEAN_LEN = 10
 
-    DEFAULT_SCR_FRICTION = 10.0
+    # Gives the same deceleration as the mouse ball with the default scroll ball
+    DEFAULT_SCR_FRICTION = 0.625
     DEFAULT_SCR_XSCALE = 0.0005
     DEFAULT_SCR_YSCALE = 0.0005
 
@@ -481,8 +522,8 @@ class Mouse(UInput):
         self._scr_mass = mass
         self._scr_friction = friction
         self._scr_r = r
-        self._scr_I = (2 * self._mass * self._rad**2) / 5.0
-        self._scr_a = self._rad * self._friction / self._I
+        self._scr_I = (2 * self._scr_mass * self._scr_r**2) / 5.0
+        self._scr_a = self._scr_r * self._scr_friction / self._scr_I
 
         self._scr_xvel_dq = deque(maxlen=mean_len)
         self._scr_yvel_dq = deque(maxlen=mean_len)

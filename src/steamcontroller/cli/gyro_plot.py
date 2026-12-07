@@ -24,6 +24,7 @@
 
 import struct
 import time
+from collections import deque
 
 import pyqtgraph as pg
 
@@ -62,7 +63,7 @@ def main():
         'q3': p4.plot([], [], pen=(2, 4), name='3'),
         'q4': p4.plot([], [], pen=(3, 4), name='4'),
     }
-    samples = []  # (timestamp, SteamControllerInput)
+    samples = deque()  # (timestamp, SteamControllerInput)
 
     def update(_, sci):
         if sci.status != SCStatus.INPUT:
@@ -70,7 +71,7 @@ def main():
         now = time.time()
         samples.append((now, sci))
         while samples and now - samples[0][0] > HISTORY:
-            samples.pop(0)
+            samples.popleft()
         times = [t for t, _ in samples]
         for name in IMU_FIELDS:
             curves[name].setData(times, [getattr(s, name) for _, s in samples])

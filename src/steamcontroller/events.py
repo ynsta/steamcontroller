@@ -95,6 +95,7 @@ class EventMapper:
             self._uips = uinput_devices
 
         assert all(isinstance(uip, sui.UInput) for uip in self._uips)
+        self._uip_mouse = self._get_uip_idx_by_instance(sui.Mouse, fail=False)
 
         self._btn_map = {x: (None, 0) for x in list(SCButtons)}
 
@@ -184,7 +185,7 @@ class EventMapper:
         btn_rem = _xor & sci_p.buttons
         btn_add = _xor & sci.buttons
 
-        uip_mouse = self._get_uip_idx_by_instance(sui.Mouse, fail=False)
+        uip_mouse = self._uip_mouse
 
         syn = set()
 
