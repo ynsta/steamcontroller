@@ -23,11 +23,12 @@
  */
 
 
-#include <sys/types.h>
-#include <sys/stat.h>
 #include <fcntl.h>
 #include <linux/uinput.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 int uinput_init(
@@ -44,7 +45,7 @@ int uinput_init(
     int     keyboard,
     __u16   vendor,
     __u16   product,
-	__u16   version,
+    __u16   version,
     char *  name)
 {
     struct uinput_user_dev uidev;
@@ -57,7 +58,7 @@ int uinput_init(
     if (fd < 0)
         return -1;
 
-    strncpy(uidev.name, name, UINPUT_MAX_NAME_SIZE);
+    strncpy(uidev.name, name, UINPUT_MAX_NAME_SIZE - 1);
     uidev.id.bustype = BUS_USB;
     uidev.id.vendor = vendor;
     uidev.id.product = product;
@@ -79,7 +80,7 @@ int uinput_init(
     /* Absolute Event initialisation */
     if (abs_len > 0 && ioctl(fd, UI_SET_EVBIT, EV_ABS) < 0) {
         close(fd);
-        return -4;;
+        return -4;
     }
 
     for (i = 0; i < abs_len; i++) {

@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2015 Stany MARCEL <stanypub@gmail.com>
@@ -22,32 +20,22 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 
-"""Steam Controller Control Message tester"""
+"""Misc tools."""
 
-import sys
-import struct
-from steamcontroller import SteamController
-
-def dump(_, sci):
-    print(sci)
-
-def _main():
-
-    try:
-        sc = SteamController(callback=dump)
-        for line in sys.stdin:
-            sc.handleEvents()
-            words = [int('0x' + x, 16) for x in  line.split()]
-            sc._sendControl(struct.pack('>' + 'I' * len(words), *words))
-        sc.run()
-
-    except KeyboardInterrupt:
-        pass
-    except Exception as e:
-        sys.stderr.write(str(e) + '\n')
-
-    print("Bye")
+from importlib.machinery import EXTENSION_SUFFIXES
 
 
-if __name__ == '__main__':
-    _main()
+def static_vars(**kwargs):
+    """Decorator adding static attributes to a function."""
+
+    def decorate(func):
+        for key, value in kwargs.items():
+            setattr(func, key, value)
+        return func
+
+    return decorate
+
+
+def get_so_extensions():
+    """Return the shared object suffixes usable by this interpreter."""
+    yield from EXTENSION_SUFFIXES

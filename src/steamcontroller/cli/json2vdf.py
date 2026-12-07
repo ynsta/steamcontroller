@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2015 Stany MARCEL <stanypub@gmail.com>
@@ -22,13 +20,15 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 
+"""Convert a JSON file back to Steam VDF"""
+
+import argparse
 import json
+import sys
+
 
 def json2vdf(stream):
-
-    """
-    Read a json file and return a string in Steam vdf format
-    """
+    """Read a json file and return a string in Steam vdf format"""
 
     def _istr(ident, string):
         return (ident * '\t') + string
@@ -41,35 +41,38 @@ def json2vdf(stream):
             if isinstance(val, list):
                 if indent:
                     out += '\n'
-                out += _istr(indent, '"{}"\n'.format(k))
+                out += _istr(indent, f'"{k}"\n')
                 out += _istr(indent, '{\n')
                 out += _json2vdf(val, indent + 1)
                 out += _istr(indent, '}\n')
             else:
-                out += _istr(indent, '"{}" "{}"\n'.format(k, val))
+                out += _istr(indent, f'"{k}" "{val}"\n')
         return out
 
-    return  _json2vdf(data, 0)
+    return _json2vdf(data, 0)
 
 
 def main():
-    """
-    Read json and write Steam vdf conversion
-    """
-    import sys
-    import argparse
+    """Read json and write Steam vdf conversion"""
     parser = argparse.ArgumentParser(prog='json2vdf', description=main.__doc__)
-    parser.add_argument('-i', '--input',
-                        default=sys.stdin,
-                        type=argparse.FileType('r'),
-                        help='input json file (stdin if not specified)')
-    parser.add_argument('-o', '--output',
-                        default=sys.stdout,
-                        type=argparse.FileType('w'),
-                        help='output vdf file (stdout if not specified)')
+    parser.add_argument(
+        '-i',
+        '--input',
+        default=sys.stdin,
+        type=argparse.FileType('r'),
+        help='input json file (stdin if not specified)',
+    )
+    parser.add_argument(
+        '-o',
+        '--output',
+        default=sys.stdout,
+        type=argparse.FileType('w'),
+        help='output vdf file (stdout if not specified)',
+    )
 
     args = parser.parse_args()
     args.output.write(json2vdf(args.input))
+
 
 if __name__ == '__main__':
     main()

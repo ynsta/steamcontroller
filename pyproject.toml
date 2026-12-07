@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=74.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "python-steamcontroller"
+version = "1.3.0"
+description = "Steam Controller userland driver"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Stany MARCEL", email = "stanypub@gmail.com" }]
+requires-python = ">=3.10"
+dependencies = ["libusb1>=3.0", "psutil>=5.9"]
+classifiers = [
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Hardware :: Hardware Drivers",
+]
+
+[project.optional-dependencies]
+plot = ["pyqtgraph>=0.13", "PySide6>=6.5"]
+
+[project.urls]
+Homepage = "https://github.com/ynsta/steamcontroller"
+
+[project.scripts]
+sc-dump = "steamcontroller.cli.dump:main"
+sc-xbox = "steamcontroller.cli.xbox:main"
+sc-gamepad = "steamcontroller.cli.gamepad:main"
+sc-desktop = "steamcontroller.cli.desktop:main"
+sc-mixed = "steamcontroller.cli.mixed:main"
+sc-callbacks = "steamcontroller.cli.callbacks:main"
+sc-test-cmsg = "steamcontroller.cli.test_cmsg:main"
+sc-gyro-plot = "steamcontroller.cli.gyro_plot:main"
+vdf2json = "steamcontroller.cli.vdf2json:main"
+json2vdf = "steamcontroller.cli.json2vdf:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[tool.setuptools]
+# libuinput is a plain C shared library loaded with ctypes, not a CPython module.
+ext-modules = [
+    { name = "steamcontroller.libuinput", sources = ["src/steamcontroller/uinput.c"] },
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["N802", "SIM102"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/steamcontroller/uinput.py" = ["E501"]
+
+[tool.ruff.format]
+quote-style = "preserve"

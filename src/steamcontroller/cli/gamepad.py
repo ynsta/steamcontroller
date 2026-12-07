@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2020 Robsdedude
@@ -24,30 +22,18 @@
 
 """Steam Controller Gamepad"""
 
-from steamcontroller import (
-    SteamController,
-    SCButtons
-)
-from steamcontroller.events import (
-    EventMapper,
-    Pos
-)
-from steamcontroller.uinput import (
-    Keys,
-    Axes
-)
-from steamcontroller.daemon import Daemon
+from steamcontroller import SCButtons
+from steamcontroller.cli import run_daemon_cli
+from steamcontroller.events import EventMapper, Pos
+from steamcontroller.uinput import Axes, Keys
 
-import gc
 
 def evminit():
     evm = EventMapper()
 
     evm.setStickAxes(Axes.ABS_X, Axes.ABS_Y)
     evm.setPadAxes(Pos.RIGHT, Axes.ABS_RX, Axes.ABS_RY)
-    evm.setPadAxesAsButtons(Pos.LEFT,
-                            [Axes.ABS_HAT0X, Axes.ABS_HAT0Y],
-                            deadzone=0.3)
+    evm.setPadAxesAsButtons(Pos.LEFT, [Axes.ABS_HAT0X, Axes.ABS_HAT0Y], deadzone=0.3)
 
     evm.setTrigAxis(Pos.LEFT, Axes.ABS_Z)
     evm.setTrigAxis(Pos.RIGHT, Axes.ABS_RZ)
@@ -70,41 +56,10 @@ def evminit():
 
     return evm
 
-class SCDaemon(Daemon):
-    def run(self):
-        evm = evminit()
-        sc = SteamController(callback=evm.process, keep_alive=True)
-        sc.run()
-        del sc
-        del evm
-        gc.collect()
+
+def main():
+    run_daemon_cli(__doc__, evminit, keep_alive=True)
+
 
 if __name__ == '__main__':
-    import argparse
-
-    def _main():
-        parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument('command', type=str, choices=['start', 'stop', 'restart', 'debug'])
-        parser.add_argument('-i', '--index', type=int, choices=[0,1,2,3], default=None)
-        args = parser.parse_args()
-        if args.index != None:
-            daemon = SCDaemon('/tmp/steamcontroller{:d}.pid'.format(args.index))
-        else:
-            daemon = SCDaemon('/tmp/steamcontroller.pid')
-
-        if 'start' == args.command:
-            daemon.start()
-        elif 'stop' == args.command:
-            daemon.stop()
-        elif 'restart' == args.command:
-            daemon.restart()
-        elif 'debug' == args.command:
-            try:
-                evm = evminit()
-                sc = SteamController(callback=evm.process, keep_alive=True)
-                sc.run()
-
-            except KeyboardInterrupt:
-                pass
-
-    _main()
+    main()

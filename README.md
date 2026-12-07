@@ -14,54 +14,69 @@ This project is licensed under MIT.
 
 ## Installation
 
- 1. Install dependencies
-   * for python 3.4+:
-     - Install python libusb1 `sudo pip install libusb1`
-   * for python 2.7+ (you might have to use pip2 for python2.7 or pip3 for python3):
-     - Install python libusb1 `sudo pip install libusb1`
-     - Install python enum backport `sudo pip install enum34`
+Requirements: Linux, Python 3.10+, a C compiler and the Linux kernel headers
+(`linux/input-event-codes.h`), and [uv](https://docs.astral.sh/uv/).
 
- 2. Get the project [tarbal](https://github.com/ynsta/steamcontroller/archive/master.tar.gz) or clone it from github:
- 
-# Get from tarbal:
+ 1. Get the sources:
+    ```shell
+    git clone https://github.com/ynsta/steamcontroller.git
+    cd steamcontroller
+    ```
 
- 1. `wget https://github.com/ynsta/steamcontroller/archive/master.tar.gz`
- 2. `tar xf master.tar.gz`
- 3. `cd steamcontroller-master`
- 
- 
-# or clone it:
- 1. `git clone https://github.com/ynsta/steamcontroller.git`
- 2. `cd steamcontroller`
- 3. Install python modules and scripts with `sudo python setup.py install`
- 4. Install udev rules (if not already done for steam) in `/etc/udev/rules.d/99-steam-controller.rules`:
- ```shell
- # replace game group by a valid group on your system
- # Steam controller keyboard/mouse mode
- SUBSYSTEM=="usb", ATTRS{idVendor}=="28de", GROUP="games", MODE="0660"
+ 2. Install the commands (isolated environment, put in `~/.local/bin`):
+    ```shell
+    uv tool install .
+    # with the gyro plot tool:
+    uv tool install '.[plot]'
+    ```
 
- # Steam controller gamepad mode
- KERNEL=="uinput", MODE="0660", GROUP="games", OPTIONS+="static_node=uinput"
- ```
+ 3. Install udev rules (if not already done for steam) in `/etc/udev/rules.d/99-steam-controller.rules`:
+    ```shell
+    # replace game group by a valid group on your system
+    # Steam controller keyboard/mouse mode
+    SUBSYSTEM=="usb", ATTRS{idVendor}=="28de", GROUP="games", MODE="0660"
 
- 5. Reload udev `sudo udevadm control --reload`
+    # Steam controller gamepad mode
+    KERNEL=="uinput", MODE="0660", GROUP="games", OPTIONS+="static_node=uinput"
+    ```
+
+ 4. Reload udev `sudo udevadm control --reload`
+
+ 5. Optional: the systemd units in `res/` expect the commands in `/usr/local/bin`;
+    adjust `ExecStart`/`ExecStop` to where `uv tool install` put them.
 
 ## Usage
 
  1. Exit Steam.
  2. Start:
-   * `sc-xbox.py start` for the simple xbox360 emulator.
-   * `sc-desktop.py start` for the desktop keyboard/mouse mode.
- 3. Stop: `sc-xbox.py stop` or `sc-desktop.py stop`
+   * `sc-xbox start` for the simple xbox360 emulator.
+   * `sc-gamepad start` for a generic gamepad (waits for the controller to reconnect).
+   * `sc-desktop start` for the desktop keyboard/mouse mode.
+   * `sc-mixed start` for gamepad mode, toggled to desktop mode with the STEAM button.
+ 3. Stop: `sc-xbox stop`, `sc-desktop stop`, ...
+
+   Use `debug` instead of `start` to run in the foreground.
 
 Other test tools are installed:
- - `sc-dump.py` : Dump raw message from the controller.
- - `sc-gyro-plot.py` : Plot curves from gyro data (require pyqtgraph and pyside installed).
- - `sc-test-cmsg.py` : Permit to send control message to the contoller. For example:
-   `echo 8f07005e 015e01f4 01000000 | sc-test-cmsg.py` will make the controller beep.
- - `vdf2json.py` : Convert Steam VDF file to JSON.
- - `json2vdf.py` : Convert back JSON to VDF file.
+ - `sc-dump` : Dump raw message from the controller.
+ - `sc-callbacks` : Print every input event, example of the callback API.
+ - `sc-gyro-plot` : Plot curves from gyro data (requires the `plot` extra).
+ - `sc-test-cmsg` : Permit to send control message to the controller. For example:
+   `echo 8f07005e 015e01f4 01000000 | sc-test-cmsg` will make the controller beep.
+ - `vdf2json` : Convert Steam VDF file to JSON.
+ - `json2vdf` : Convert back JSON to VDF file.
 
+## Development
+
+```shell
+uv sync                 # create .venv, build the C helper, install dev tools
+uv run pytest           # unit tests (no controller needed)
+uv run ruff check       # lint
+uv run ruff format      # format
+uv run sc-xbox debug    # run a command from the sources
+```
+
+`tests/manual_*.py` need write access to `/dev/uinput` and are run by hand.
 
 ## TODO / Status
 

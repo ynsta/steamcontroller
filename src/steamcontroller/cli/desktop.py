@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2015 Stany MARCEL <stanypub@gmail.com>
@@ -24,22 +22,17 @@
 
 """Steam Controller Mouse, Keyboard mode"""
 
-from steamcontroller import SteamController, SCButtons
+from steamcontroller import SCButtons
+from steamcontroller.cli import run_daemon_cli
 from steamcontroller.events import EventMapper, Pos
 from steamcontroller.uinput import Keys
 
-from steamcontroller.daemon import Daemon
-
-import gc
 
 def evminit():
     evm = EventMapper()
     evm.setPadMouse(Pos.RIGHT)
     evm.setPadScroll(Pos.LEFT)
-    evm.setStickButtons([Keys.KEY_UP,
-                         Keys.KEY_LEFT,
-                         Keys.KEY_DOWN,
-                         Keys.KEY_RIGHT])
+    evm.setStickButtons([Keys.KEY_UP, Keys.KEY_LEFT, Keys.KEY_DOWN, Keys.KEY_RIGHT])
 
     evm.setTrigButton(Pos.LEFT, Keys.BTN_RIGHT)
     evm.setTrigButton(Pos.RIGHT, Keys.BTN_LEFT)
@@ -65,40 +58,10 @@ def evminit():
 
     return evm
 
-class SCDaemon(Daemon):
-    def run(self):
-        evm = evminit()
-        sc = SteamController(callback=evm.process)
-        sc.run()
-        del sc
-        del evm
-        gc.collect()
+
+def main():
+    run_daemon_cli(__doc__, evminit)
+
 
 if __name__ == '__main__':
-    import argparse
-
-    def _main():
-        parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument('command', type=str, choices=['start', 'stop', 'restart', 'debug'])
-        parser.add_argument('-i', '--index', type=int, choices=[0,1,2,3], default=None)
-        args = parser.parse_args()
-        if args.index != None:
-            daemon = SCDaemon('/tmp/steamcontroller{:d}.pid'.format(args.index))
-        else:
-            daemon = SCDaemon('/tmp/steamcontroller.pid')
-
-        if 'start' == args.command:
-            daemon.start()
-        elif 'stop' == args.command:
-            daemon.stop()
-        elif 'restart' == args.command:
-            daemon.restart()
-        elif 'debug' == args.command:
-            try:
-                evm = evminit()
-                sc = SteamController(callback=evm.process)
-                sc.run()
-            except KeyboardInterrupt:
-                return
-
-    _main()
+    main()

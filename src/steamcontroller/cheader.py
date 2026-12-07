@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2015 Stany MARCEL <stanypub@gmail.com>
@@ -22,70 +20,67 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 
-import os
-import ast
-import sys
-import shlex
-import operator as op
-from collections import OrderedDict
+"""Minimal C header parser extracting integer ``#define`` values."""
 
+import ast
+import operator as op
+import os
+import shlex
+import sys
+from functools import reduce
 
 OPERATORS = {
-    ast.Add    : op.add,
-    ast.Sub    : op.sub,
-    ast.Mult   : op.mul,
-    ast.Div    : op.floordiv,
-    ast.Mod    : op.mod,
-    ast.LShift : op.lshift,
-    ast.RShift : op.rshift,
-    ast.BitOr  : op.or_,
-    ast.BitXor : op.xor,
-    ast.BitAnd : op.and_,
-    ast.Invert : op.invert,
-    ast.Not    : op.not_,
-    ast.UAdd   : op.pos,
-    ast.USub   : op.neg,
-    ast.And    : op.and_,
-    ast.Or     : op.or_,
-    ast.Eq     : op.eq,
-    ast.NotEq  : op.ne,
-    ast.Lt     : op.lt,
-    ast.LtE    : op.le,
-    ast.Gt     : op.gt,
-    ast.GtE    : op.ge,
+    ast.Add: op.add,
+    ast.Sub: op.sub,
+    ast.Mult: op.mul,
+    ast.Div: op.floordiv,
+    ast.Mod: op.mod,
+    ast.LShift: op.lshift,
+    ast.RShift: op.rshift,
+    ast.BitOr: op.or_,
+    ast.BitXor: op.xor,
+    ast.BitAnd: op.and_,
+    ast.Invert: op.invert,
+    ast.Not: op.not_,
+    ast.UAdd: op.pos,
+    ast.USub: op.neg,
+    ast.And: op.and_,
+    ast.Or: op.or_,
 }
 
 
 def eval_expr(expr):
-    """Eval and expression inside a #define using a support of Python grammar"""
+    """Evaluate a ``#define`` expression using a safe subset of Python grammar."""
+
     def _eval(node):
-        if isinstance(node, ast.Num):
-            return node.n
+        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+            return node.value
         if isinstance(node, ast.BinOp):
             return OPERATORS[type(node.op)](_eval(node.left), _eval(node.right))
         if isinstance(node, ast.UnaryOp):
             return OPERATORS[type(node.op)](_eval(node.operand))
         if isinstance(node, ast.BoolOp):
             values = [_eval(x) for x in node.values]
-            return OPERATORS[type(node.op)](**values)
+            return reduce(OPERATORS[type(node.op)], values)
         raise TypeError(node)
 
     return _eval(ast.parse(expr, mode='eval').body)
 
 
 def defines(base, include):
-    """Extract #define from base/include following #includes"""
+    """Extract ``#define`` values from ``base/include``, following ``#include``s."""
     parsed = set()
     filename = os.path.normpath(os.path.abspath(os.path.join(base, include)))
     parsed.add(filename)
 
-    lexer = shlex.shlex(open(filename), posix=True)
+    sources = [open(filename)]  # noqa: SIM115 - closed once lexing is done
+    lexer = shlex.shlex(sources[0], posix=True)
 
     lexer.whitespace = ' \t\r'
     lexer.commenters = ''
     lexer.quotes = '"'
 
-    out = OrderedDict()
+    out = {}
 
     def parse_c_comments(lexer, tok, ntok):
         if tok != '/' or ntok != '*':
@@ -172,14 +167,16 @@ def defines(base, include):
             filename = os.path.normpath(os.path.abspath(os.path.join(base, name)))
             if os.path.isfile(filename) and filename not in parsed:
                 parsed.add(filename)
-                lexer.push_source(open(filename))
+                sources.append(open(filename))  # noqa: SIM115
+                lexer.push_source(sources[-1])
         else:
             lexer.push_token(tok)
 
+    for source in sources:
+        source.close()
     return out
 
 
 if __name__ == '__main__':
-    definesDict = defines(sys.argv[1], sys.argv[2])
-    for k, v in definesDict.items():
-        print('{}:\t{}'.format(k, v))
+    for key, value in defines(sys.argv[1], sys.argv[2]).items():
+        print(f'{key}:\t{value}')

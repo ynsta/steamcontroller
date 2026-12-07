@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2015 Stany MARCEL <stanypub@gmail.com>
@@ -25,23 +23,25 @@
 """Steam Controller USB Dumper"""
 
 import sys
+
 from steamcontroller import SteamController
+
 
 def dump(_, sci):
     print(sci)
 
-def _main():
 
+def main():
     try:
         sc = SteamController(callback=dump)
         sc.run()
     except KeyboardInterrupt:
         pass
-    except Exception as e:
-        sys.stderr.write(str(e) + '\n')
+    except Exception as err:
+        sys.stderr.write(f'{err}\n')
 
     print("Bye")
 
 
 if __name__ == '__main__':
-    _main()
+    main()

@@ -1,5 +1,3 @@
-# -*- python -*-
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2015 Stany MARCEL <stanypub@gmail.com>
@@ -22,23 +20,36 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 
-"""Misc Tools"""
+"""Steam Controller Control Message tester
 
-import imp
+Read hexadecimal 32 bits words from stdin, one control message per line.
+"""
 
+import struct
+import sys
 
-def static_vars(**kwargs):
-    """Static variable func decorator"""
-    def decorate(func):
-        """Inner function used to add kwargs attribute to a func"""
-        for k in kwargs:
-            setattr(func, k, kwargs[k])
-        return func
-    return decorate
+from steamcontroller import SteamController
 
 
-def get_so_extensions():
-    """Return so file extension compatible with Python and PyPy"""
-    for ext, _, typ in imp.get_suffixes():
-        if typ == imp.C_EXTENSION:
-            yield ext
+def dump(_, sci):
+    print(sci)
+
+
+def main():
+    try:
+        sc = SteamController(callback=dump)
+        for line in sys.stdin:
+            sc.handleEvents()
+            words = [int(word, 16) for word in line.split()]
+            sc._sendControl(struct.pack(f'>{len(words)}I', *words))
+        sc.run()
+    except KeyboardInterrupt:
+        pass
+    except Exception as err:
+        sys.stderr.write(f'{err}\n')
+
+    print("Bye")
+
+
+if __name__ == '__main__':
+    main()

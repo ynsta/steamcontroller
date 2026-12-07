@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2015 Stany MARCEL <stanypub@gmail.com>
@@ -22,13 +20,15 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 
+"""Convert a Steam VDF file to JSON"""
+
+import argparse
+import sys
 from shlex import shlex
 
-def vdf2json(stream):
 
-    """
-    Read a Steam vdf file and return a string in json format
-    """
+def vdf2json(stream):
+    """Read a Steam vdf file and return a string in json format"""
 
     def _istr(ident, string):
         return (ident * '  ') + string
@@ -61,25 +61,29 @@ def vdf2json(stream):
                 if ntok != '}':
                     jbuf += ','
                 jbuf += '\n'
-def main():
-    """
-    Read Steam vdf and write json compatible conversion
-    """
-    import sys
-    import argparse
 
+
+def main():
+    """Read Steam vdf and write json compatible conversion"""
     parser = argparse.ArgumentParser(prog='vdf2json', description=main.__doc__)
-    parser.add_argument('-i', '--input',
-                        default=sys.stdin,
-                        type=argparse.FileType('r'),
-                        help='input vdf file (stdin if not specified)')
-    parser.add_argument('-o', '--output',
-                        default=sys.stdout,
-                        type=argparse.FileType('w'),
-                        help='output json file (stdout if not specified)')
+    parser.add_argument(
+        '-i',
+        '--input',
+        default=sys.stdin,
+        type=argparse.FileType('r'),
+        help='input vdf file (stdin if not specified)',
+    )
+    parser.add_argument(
+        '-o',
+        '--output',
+        default=sys.stdout,
+        type=argparse.FileType('w'),
+        help='output json file (stdout if not specified)',
+    )
 
     args = parser.parse_args()
     args.output.write(vdf2json(args.input))
+
 
 if __name__ == '__main__':
     main()

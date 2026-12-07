@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2015 Stany MARCEL <stanypub@gmail.com>
@@ -22,26 +20,18 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 
-"""Steam Controller XBOX360 Gamepad Emulator"""
+"""Steam Controller mixed mode: gamepad and desktop, toggled with the STEAM button"""
 
-from steamcontroller import \
-    SteamController, \
-    SCButtons
-from steamcontroller.events import \
-    EventMapper, \
-    Pos
-from steamcontroller.uinput import \
-    Keys, \
-    Axes
-from steamcontroller.daemon import Daemon
+from steamcontroller import SCButtons
+from steamcontroller.cli import run_daemon_cli
+from steamcontroller.events import EventMapper, Pos
+from steamcontroller.uinput import Axes, Keys
 
-import gc
 
 def set_evm_pad(evm):
     evm.setStickAxes(Axes.ABS_X, Axes.ABS_Y)
     evm.setPadAxes(Pos.RIGHT, Axes.ABS_RX, Axes.ABS_RY)
-    evm.setPadAxesAsButtons(Pos.LEFT, [Axes.ABS_HAT0X,
-                                       Axes.ABS_HAT0Y])
+    evm.setPadAxesAsButtons(Pos.LEFT, [Axes.ABS_HAT0X, Axes.ABS_HAT0Y])
 
     evm.setTrigAxis(Pos.LEFT, Axes.ABS_Z)
     evm.setTrigAxis(Pos.RIGHT, Axes.ABS_RZ)
@@ -60,13 +50,11 @@ def set_evm_pad(evm):
     evm.setButtonAction(SCButtons.LGRIP, Keys.BTN_A)
     evm.setButtonAction(SCButtons.RGRIP, Keys.BTN_B)
 
+
 def set_evm_desktop(evm):
     evm.setPadMouse(Pos.RIGHT)
     evm.setPadScroll(Pos.LEFT)
-    evm.setStickButtons([Keys.KEY_UP,
-                         Keys.KEY_LEFT,
-                         Keys.KEY_DOWN,
-                         Keys.KEY_RIGHT])
+    evm.setStickButtons([Keys.KEY_UP, Keys.KEY_LEFT, Keys.KEY_DOWN, Keys.KEY_RIGHT])
 
     evm.setTrigButton(Pos.LEFT, Keys.BTN_RIGHT)
     evm.setTrigButton(Pos.RIGHT, Keys.BTN_LEFT)
@@ -88,7 +76,10 @@ def set_evm_desktop(evm):
     evm.setButtonAction(SCButtons.LPAD, Keys.BTN_MIDDLE)
     evm.setButtonAction(SCButtons.RPAD, Keys.KEY_SPACE)
 
+
 pad = True
+
+
 def toggle_callback(evm, btn, pressed):
     global pad
     if not pressed:
@@ -98,46 +89,17 @@ def toggle_callback(evm, btn, pressed):
             set_evm_pad(evm)
         pad = not pad
 
+
 def evminit():
     evm = EventMapper()
     set_evm_pad(evm)
     evm.setButtonCallback(SCButtons.STEAM, toggle_callback)
     return evm
 
-class SCDaemon(Daemon):
-    def run(self):
-        evm = evminit()
-        sc = SteamController(callback=evm.process)
-        sc.run()
-        del sc
-        del evm
-        gc.collect()
+
+def main():
+    run_daemon_cli(__doc__, evminit)
+
 
 if __name__ == '__main__':
-    import argparse
-
-    def _main():
-        parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument('command', type=str, choices=['start', 'stop', 'restart', 'debug'])
-        parser.add_argument('-i', '--index', type=int, choices=[0,1,2,3], default=None)
-        args = parser.parse_args()
-        if args.index != None:
-            daemon = SCDaemon('/tmp/steamcontroller{:d}.pid'.format(args.index))
-        else:
-            daemon = SCDaemon('/tmp/steamcontroller.pid')
-
-        if 'start' == args.command:
-            daemon.start()
-        elif 'stop' == args.command:
-            daemon.stop()
-        elif 'restart' == args.command:
-            daemon.restart()
-        elif 'debug' == args.command:
-            try:
-                evm = evminit()
-                sc = SteamController(callback=evm.process)
-                sc.run()
-            except KeyboardInterrupt:
-                return
-
-    _main()
+    main()

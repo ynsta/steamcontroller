@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2015 Paul Wachendorf <paul.wachendorf@web.de>
@@ -23,62 +21,73 @@
 # THE SOFTWARE.
 
 """Steam Controller Callback Mode example"""
+
 import sys
 
-from steamcontroller import SteamController, SCButtons
+from steamcontroller import SCButtons, SteamController
 from steamcontroller.events import EventMapper, Pos
-from steamcontroller.uinput import Keys
 
 
 def button_pressed_callback(evm, btn, pressed):
-    print "Button {} was {}.".format(btn, 'pressed' if pressed else 'released')
+    print(f"Button {btn} was {'pressed' if pressed else 'released'}.")
 
     if btn == SCButtons.STEAM and not pressed:
-        print "pressing the STEAM button terminates the programm"
+        print("pressing the STEAM button terminates the program")
         sys.exit()
 
+
 def touchpad_click_callback(evm, pad, pressed):
-    print "Tochpad {} was {}".format(pad, 'pressed' if pressed else 'released')
+    print(f"Touchpad {pad} was {'pressed' if pressed else 'released'}")
+
 
 def touchpad_touch_callback(evm, pad, x, y):
-    print "Tochpad {} was touched @{},{}".format(pad, x, y)
+    print(f"Touchpad {pad} was touched @{x},{y}")
+
 
 def stick_pressed_callback(evm):
-    print "Stick pressed"
+    print("Stick pressed")
+
 
 def stick_axes_callback(evm, x, y):
-    print "Stick Position is {}, {}".format(x, y)
+    print(f"Stick Position is {x}, {y}")
 
-def tigger_axes_callback(evm, pos, value):
-    print "Trigger axes {} has value {}".format(pos, value)
+
+def trigger_axes_callback(evm, pos, value):
+    print(f"Trigger axes {pos} has value {value}")
+
 
 def evminit():
     evm = EventMapper()
-    evm.setButtonCallback(SCButtons.STEAM, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.A, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.B, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.X, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.Y, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.LB, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.RB, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.LT, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.RT, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.LGRIP, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.RGRIP, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.START, button_pressed_callback)
-    evm.setButtonCallback(SCButtons.BACK, button_pressed_callback)
+    for btn in (
+        SCButtons.STEAM,
+        SCButtons.A,
+        SCButtons.B,
+        SCButtons.X,
+        SCButtons.Y,
+        SCButtons.LB,
+        SCButtons.RB,
+        SCButtons.LT,
+        SCButtons.RT,
+        SCButtons.LGRIP,
+        SCButtons.RGRIP,
+        SCButtons.START,
+        SCButtons.BACK,
+    ):
+        evm.setButtonCallback(btn, button_pressed_callback)
     evm.setPadButtonCallback(Pos.LEFT, touchpad_touch_callback)
     evm.setPadButtonCallback(Pos.RIGHT, touchpad_click_callback, clicked=True)
     evm.setStickAxesCallback(stick_axes_callback)
     evm.setStickPressedCallback(stick_pressed_callback)
-    evm.setTrigAxesCallback(Pos.RIGHT, tigger_axes_callback)
-    evm.setTrigAxesCallback(Pos.LEFT, tigger_axes_callback)
+    evm.setTrigAxesCallback(Pos.RIGHT, trigger_axes_callback)
+    evm.setTrigAxesCallback(Pos.LEFT, trigger_axes_callback)
     return evm
 
 
-if __name__ == '__main__':
+def main():
     evm = evminit()
     sc = SteamController(callback=evm.process)
     sc.run()
 
 
+if __name__ == '__main__':
+    main()

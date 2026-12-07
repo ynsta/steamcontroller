@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 # The MIT License (MIT)
 #
 # Copyright (c) 2015 Stany MARCEL <stanypub@gmail.com>
@@ -25,25 +23,36 @@
 """Event mapper class and enums used to map steamcontroller inputs to uinput events"""
 
 import math
-from time import time
-from enum import IntEnum
 from collections import deque
+from enum import IntEnum
+from time import time
 
 import steamcontroller.uinput as sui
-from steamcontroller import SCStatus, SCButtons, SCI_NULL
-
+from steamcontroller import SCI_NULL, SCButtons, SCStatus
 
 EXIT_PRESS_DURATION = 2.0
+
+# Correct the rotational offset of the d-touch-pad (roughly 20.556 degrees)
+_PAD_ANGLE = -0.35877
+_PAD_COS = math.cos(_PAD_ANGLE)
+_PAD_SIN = math.sin(_PAD_ANGLE)
+
+
+def _mean(values):
+    """Integer mean of a sequence, 0 when empty."""
+    return int(sum(values) / len(values)) if values else 0
 
 
 class Pos(IntEnum):
     """Specify which pad or trig is used"""
+
     RIGHT = 0
     LEFT = 1
 
 
 class PadModes(IntEnum):
     """Possible pads modes"""
+
     NOACTION = 0
     AXIS = 1
     MOUSE = 2
@@ -54,6 +63,7 @@ class PadModes(IntEnum):
 
 class TrigModes(IntEnum):
     """Possible trig modes"""
+
     NOACTION = 0
     AXIS = 1
     BUTTON = 2
@@ -61,12 +71,13 @@ class TrigModes(IntEnum):
 
 class StickModes(IntEnum):
     """Possible stick modes"""
+
     NOACTION = 0
     AXIS = 1
     BUTTON = 2
 
 
-class EventMapper(object):
+class EventMapper:
     """
     Event mapper class permit to configure events and provide the process event
     callback to be registered to a SteamController instance
@@ -89,7 +100,7 @@ class EventMapper(object):
 
         self._pad_modes = [PadModes.NOACTION, PadModes.NOACTION]
         self._pad_dzones = [0, 0]
-        self._pad_evts = [[(None, 0)] * 4] * 2
+        self._pad_evts = [[(None, 0)] * 4 for _ in range(2)]
         self._pad_revs = [False, False]
 
         self._trig_modes = [TrigModes.NOACTION, TrigModes.NOACTION]
@@ -121,45 +132,40 @@ class EventMapper(object):
         self._steam_pressed_time = 0.0
 
     def __del__(self):
-        if hasattr(self, '_uip') and self._uips:
-            for u in self._uips:
-                del u
-            self._uips = []
+        self._uips = []
+
+    def _find_uip_idx(self, predicate, error, fail=True):
+        for idx, uip in enumerate(self._uips):
+            if predicate(uip):
+                return idx
+        if fail:
+            raise RuntimeError(error)
+        return None
 
     def _get_uip_idx_by_keyManaged(self, key, fail=True):
-        for idx, uip in enumerate(self._uips):
-            if uip.keyManaged(key):
-                return idx
-        if fail:
-            raise RuntimeError('no uinput_device given to handle key %s' % key)
+        return self._find_uip_idx(
+            lambda uip: uip.keyManaged(key), f'no uinput_device given to handle key {key}', fail
+        )
 
     def _get_uip_idx_by_axisManaged(self, axis, fail=True):
-        for idx, uip in enumerate(self._uips):
-            if uip.axisManaged(axis):
-                return idx
-        if fail:
-            raise RuntimeError('no uinput_device given to handle axis %s' % axis)
+        return self._find_uip_idx(
+            lambda uip: uip.axisManaged(axis), f'no uinput_device given to handle axis {axis}', fail
+        )
 
     def _get_uip_idx_by_relManaged(self, rel, fail=True):
-        for idx, uip in enumerate(self._uips):
-            if uip.relManaged(rel):
-                return idx
-        if fail:
-            raise RuntimeError('no uinput_device given to handle rel %s' % rel)
+        return self._find_uip_idx(
+            lambda uip: uip.relManaged(rel), f'no uinput_device given to handle rel {rel}', fail
+        )
 
     def _get_uip_idx_by_attr_exists(self, attr, fail=True):
-        for idx, uip in enumerate(self._uips):
-            if hasattr(uip, attr):
-                return idx
-        if fail:
-            raise RuntimeError('no uinput_device has attribute %s' % attr)
+        return self._find_uip_idx(
+            lambda uip: hasattr(uip, attr), f'no uinput_device has attribute {attr}', fail
+        )
 
     def _get_uip_idx_by_instance(self, cls, fail=True):
-        for idx, uip in enumerate(self._uips):
-            if isinstance(uip, cls):
-                return idx
-        if fail:
-            raise RuntimeError('no uinput_device of class %s' % cls)
+        return self._find_uip_idx(
+            lambda uip: isinstance(uip, cls), f'no uinput_device of class {cls}', fail
+        )
 
     def process(self, sc, sci):
         """
@@ -183,56 +189,54 @@ class EventMapper(object):
         syn = set()
 
         def _abspressed(uip_idx, ev, val):
-            if ev not in self._onabs or self._onabs[ev] != val:
-                self._uips[uip_idx].axisEvent(ev, val)
-                syn.add(uip_idx)
-                self._onabs[ev] = val
-                return True
-            else:
+            if self._onabs.get(ev) == val:
                 return False
+            self._uips[uip_idx].axisEvent(ev, val)
+            syn.add(uip_idx)
+            self._onabs[ev] = val
+            return True
 
         def _absreleased(uip_idx, ev):
-            if ev not in self._onabs or self._onabs[ev] == 0:
+            if not self._onabs.get(ev):
                 return False
-            else:
-                self._uips[uip_idx].axisEvent(ev, 0)
-                syn.add(uip_idx)
-                self._onabs[ev] = 0
-                return True
+            self._uips[uip_idx].axisEvent(ev, 0)
+            syn.add(uip_idx)
+            self._onabs[ev] = 0
+            return True
 
         def _keypressed(uip_idx, ev):
-            """Private function used to generate different kind of key press"""
-            if ev not in self._onkeys:
-                self._uips[uip_idx].keyEvent(ev, 1)
-                syn.add(uip_idx)
+            """Press a key, return True if it was not already pressed"""
             if ev in self._onkeys:
                 return False
-            else:
-                self._onkeys.add(ev)
-                return True
+            self._uips[uip_idx].keyEvent(ev, 1)
+            syn.add(uip_idx)
+            self._onkeys.add(ev)
+            return True
 
         def _keyreleased(uip_idx, ev):
-            """Private function used to generate different kind of key release"""
-            if ev in self._onkeys:
-                self._onkeys.remove(ev)
-                self._uips[uip_idx].keyEvent(ev, 0)
-                syn.add(uip_idx)
-                return True
-            else:
+            """Release a key, return True if it was pressed"""
+            if ev not in self._onkeys:
                 return False
+            self._onkeys.remove(ev)
+            self._uips[uip_idx].keyEvent(ev, 0)
+            syn.add(uip_idx)
+            return True
 
         # Manage long Steam press to exit
         if btn_add & SCButtons.STEAM == SCButtons.STEAM:
             self._steam_pressed_time = time()
-        if (sci.buttons & SCButtons.STEAM == SCButtons.STEAM and
-                time() - self._steam_pressed_time > EXIT_PRESS_DURATION):
+        if (
+            sci.buttons & SCButtons.STEAM == SCButtons.STEAM
+            and time() - self._steam_pressed_time > EXIT_PRESS_DURATION
+        ):
             for uip in self._uips:
                 uip.destroyDevice()
             sc.addExit()
 
         # Manage buttons
         for btn, (uip_idx, ev) in self._btn_map.items():
-            if uip_idx is None:
+            # (None, callback) is a callback, (None, 0) is a disabled button
+            if uip_idx is None and not callable(ev):
                 continue
 
             if btn & btn_add:
@@ -261,34 +265,22 @@ class EventMapper(object):
 
             if sci.buttons & touch == touch:
                 # Compute mean pos
-                try:
-                    xm_p = int(sum(self._xdq[pos]) / len(self._xdq[pos]))
-                except ZeroDivisionError:
-                    xm_p = 0
-
-                try:
-                    ym_p = int(sum(self._ydq[pos]) / len(self._ydq[pos]))
-                except ZeroDivisionError:
-                    ym_p = 0
+                xm_p = _mean(self._xdq[pos])
+                ym_p = _mean(self._ydq[pos])
 
                 self._xdq[pos].append(x)
                 self._ydq[pos].append(y)
-                try:
-                    xm = int(sum(self._xdq[pos]) / len(self._xdq[pos]))
-                except ZeroDivisionError:
-                    xm = 0
+                xm = _mean(self._xdq[pos])
+                ym = _mean(self._ydq[pos])
 
-                try:
-                    ym = int(sum(self._ydq[pos]) / len(self._ydq[pos]))
-                except ZeroDivisionError:
-                    ym = 0
-
-                if not sci_p.buttons & touch == touch:
+                if sci_p.buttons & touch != touch:
                     xm_p, ym_p = xm, ym
 
             # Mouse and mouse scroll modes
-            if (self._pad_modes[pos] in (PadModes.MOUSE, PadModes.MOUSESCROLL)
-                    and uip_mouse is not None):
+            if (
+                self._pad_modes[pos] in (PadModes.MOUSE, PadModes.MOUSESCROLL)
+                and uip_mouse is not None
+            ):
                 _free = True
                 _dx = 0
                 _dy = 0
@@ -332,8 +324,7 @@ class EventMapper(object):
                         syn.add(y_uip_idx)
 
             # Button touch mode
-            elif (self._pad_modes[pos] == PadModes.BUTTONTOUCH
-                  or self._pad_modes[pos] == PadModes.BUTTONCLICK):
+            elif self._pad_modes[pos] in (PadModes.BUTTONTOUCH, PadModes.BUTTONCLICK):
                 if self._pad_modes[pos] == PadModes.BUTTONTOUCH:
                     on_test = touch
                     off_test = touch
@@ -345,12 +336,9 @@ class EventMapper(object):
 
                 if sci.buttons & on_test == on_test:
                     # Get callback events
-                    callbacks = []
-                    for evt in self._pad_evts[pos]:
-                        if evt[0] is None:
-                            callbacks.append(evt)
-                    for callback_evt in callbacks:
-                        callback_evt[1](self, pos, xm, ym)
+                    for uip_idx, callback in self._pad_evts[pos]:
+                        if uip_idx is None and callable(callback):
+                            callback(self, pos, xm, ym)
 
                     dzone = self._pad_dzones[pos]
                     if len(self._pad_evts[pos]) == 4:
@@ -360,12 +348,8 @@ class EventMapper(object):
                         b_uip_idx, bev = self._pad_evts[pos][2]
                         r_uip_idx, rev = self._pad_evts[pos][3]
 
-                        # Correct weird rotational offset of d-touch-pad
-                        angle = -0.35877  # Roughly 20.556 degrees
-                        cos = math.cos(angle)
-                        sin = math.sin(angle)
-                        xm_cor = cos * x - sin * y
-                        ym_cor = sin * x + cos * y
+                        xm_cor = _PAD_COS * x - _PAD_SIN * y
+                        ym_cor = _PAD_SIN * x + _PAD_COS * y
 
                         # Top
                         if ym_cor >= dzone:
@@ -396,19 +380,13 @@ class EventMapper(object):
                         y_uip_idx, yev = self._pad_evts[pos][1]
                         rev = self._pad_revs[pos]
 
-                        # Correct weird rotational offset of d-touch-pad
-                        angle = -0.35877  # Roughly 20.556 degrees
-                        cos = math.cos(angle)
-                        sin = math.sin(angle)
-                        xm_cor = cos * x - sin * y
-                        ym_cor = sin * x + cos * y
+                        xm_cor = _PAD_COS * x - _PAD_SIN * y
+                        ym_cor = _PAD_SIN * x + _PAD_COS * y
 
                         if ym_cor > dzone:  # Top
-                            haptic |= _abspressed(y_uip_idx, yev,
-                                                  -1 if rev else 1)
+                            haptic |= _abspressed(y_uip_idx, yev, -1 if rev else 1)
                         elif ym_cor < -dzone:  # Bottom
-                            haptic |= _abspressed(y_uip_idx, yev,
-                                                  1 if rev else -1)
+                            haptic |= _abspressed(y_uip_idx, yev, 1 if rev else -1)
                         else:
                             haptic |= _absreleased(y_uip_idx, yev)
 
@@ -516,8 +494,8 @@ class EventMapper(object):
                 if self._stick_pressed_callback is not None:
                     self._stick_pressed_callback(self)
 
-        for i in list(syn):
-            self._uips[i].synEvent()
+        for uip_idx in syn:
+            self._uips[uip_idx].synEvent()
 
     def setButtonAction(self, btn, key_event):
         uip_idx = self._get_uip_idx_by_keyManaged(key_event)
@@ -527,7 +505,7 @@ class EventMapper(object):
         """
         Set callback function to be executed when button is clicked
         Callback is called with parameters self(EventMapper), btn
-        and pushed (boollean True -> Button pressed, False -> Button released)
+        and pushed (boolean True -> Button pressed, False -> Button released)
 
         @param btn                      Button
         @param function callback        Callback function
@@ -610,22 +588,28 @@ class EventMapper(object):
             else:
                 self._btn_map[SCButtons.RPAD] = (None, 0)
 
-    def setPadMouse(self, pos,
-                    trackball=True,
-                    friction=sui.Mouse.DEFAULT_FRICTION,
-                    xscale=sui.Mouse.DEFAULT_XSCALE,
-                    yscale=sui.Mouse.DEFAULT_XSCALE):
+    def setPadMouse(
+        self,
+        pos,
+        trackball=True,
+        friction=sui.Mouse.DEFAULT_FRICTION,
+        xscale=sui.Mouse.DEFAULT_XSCALE,
+        yscale=sui.Mouse.DEFAULT_YSCALE,
+    ):
         if not trackball:
             friction = 100.0
         uip_idx = self._get_uip_idx_by_instance(sui.Mouse)
         self._uips[uip_idx].updateParams(friction=friction, xscale=xscale, yscale=yscale)
         self._pad_modes[pos] = PadModes.MOUSE
 
-    def setPadScroll(self, pos,
-                     trackball=True,
-                     friction=sui.Mouse.DEFAULT_SCR_FRICTION,
-                     xscale=sui.Mouse.DEFAULT_SCR_XSCALE,
-                     yscale=sui.Mouse.DEFAULT_SCR_XSCALE):
+    def setPadScroll(
+        self,
+        pos,
+        trackball=True,
+        friction=sui.Mouse.DEFAULT_SCR_FRICTION,
+        xscale=sui.Mouse.DEFAULT_SCR_XSCALE,
+        yscale=sui.Mouse.DEFAULT_SCR_YSCALE,
+    ):
         if not trackball:
             friction = 100.0
         uip_idx = self._get_uip_idx_by_instance(sui.Mouse)
@@ -650,7 +634,7 @@ class EventMapper(object):
         self._trig_evts[pos] = (uip_idx, abs_event)
 
     def setTrigAxesCallback(self, pos, callback):
-        self._trig_modes[pos] = StickModes.AXIS
+        self._trig_modes[pos] = TrigModes.AXIS
         self._trig_axes_callbacks[pos] = callback
 
     def setStickAxes(self, abs_x_event, abs_y_event, revert=True):
