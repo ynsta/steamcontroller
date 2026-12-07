@@ -25,9 +25,32 @@
 import argparse
 import contextlib
 import gc
+import os
+import sys
 
 from steamcontroller import SteamController
 from steamcontroller.daemon import Daemon
+
+
+def run_convert_cli(prog, description, convert, src_kind, dst_kind):
+    """Command line for a stream converter: ``convert(input_stream) -> str``"""
+    parser = argparse.ArgumentParser(prog=prog, description=description)
+    parser.add_argument('-i', '--input', help=f'input {src_kind} file (stdin if not specified)')
+    parser.add_argument('-o', '--output', help=f'output {dst_kind} file (stdout if not specified)')
+    args = parser.parse_args()
+
+    with contextlib.ExitStack() as stack:
+        src = stack.enter_context(open(args.input)) if args.input else sys.stdin
+        result = convert(src)
+        dst = stack.enter_context(open(args.output, 'w')) if args.output else sys.stdout
+        dst.write(result)
+
+
+def default_pidfile(index=None):
+    """Pid file in /run for root, in $XDG_RUNTIME_DIR (or /tmp) otherwise"""
+    directory = '/run' if os.geteuid() == 0 else os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
+    suffix = '' if index is None else str(index)
+    return os.path.join(directory, f'steamcontroller{suffix}.pid')
 
 
 def run_daemon_cli(description, evminit, keep_alive=False):
@@ -40,7 +63,10 @@ def run_daemon_cli(description, evminit, keep_alive=False):
     def run_once():
         evm = evminit()
         sc = SteamController(callback=evm.process, keep_alive=keep_alive)
-        sc.run()
+        try:
+            sc.run()
+        finally:
+            sc.close()
         del sc
         del evm
         gc.collect()
@@ -51,13 +77,17 @@ def run_daemon_cli(description, evminit, keep_alive=False):
 
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('command', choices=['start', 'stop', 'restart', 'debug'])
-    parser.add_argument('-i', '--index', type=int, choices=[0, 1, 2, 3], default=None)
+    parser.add_argument(
+        '-i',
+        '--index',
+        type=int,
+        choices=[0, 1, 2, 3],
+        default=None,
+        help='daemon instance number, to run one daemon per controller',
+    )
     args = parser.parse_args()
 
-    if args.index is not None:
-        daemon = SCDaemon(f'/tmp/steamcontroller{args.index:d}.pid')
-    else:
-        daemon = SCDaemon('/tmp/steamcontroller.pid')
+    daemon = SCDaemon(default_pidfile(args.index))
 
     if args.command == 'start':
         daemon.start()

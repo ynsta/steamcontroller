@@ -25,12 +25,17 @@
 import math
 from collections import deque
 from enum import IntEnum
-from time import time
+from time import monotonic
 
 import steamcontroller.uinput as sui
 from steamcontroller import SCI_NULL, SCButtons, SCStatus
 
 EXIT_PRESS_DURATION = 2.0
+
+# Stick used as buttons: a direction is pressed when the stick moves fast
+# toward it or goes beyond this value (reachable in diagonals: 32767 / sqrt(2))
+_STICK_PRESS_MAX = 20000
+_STICK_HYSTERESIS = 2000
 
 # Correct the rotational offset of the d-touch-pad (roughly 20.556 degrees)
 _PAD_ANGLE = -0.35877
@@ -92,7 +97,7 @@ class EventMapper:
         if uinput_devices is None:
             self._uips = (sui.Gamepad(), sui.Keyboard(), sui.Mouse())
         else:
-            self._uips = uinput_devices
+            self._uips = tuple(uinput_devices)
 
         assert all(isinstance(uip, sui.UInput) for uip in self._uips)
         self._uip_mouse = self._get_uip_idx_by_instance(sui.Mouse, fail=False)
@@ -101,7 +106,8 @@ class EventMapper:
 
         self._pad_modes = [PadModes.NOACTION, PadModes.NOACTION]
         self._pad_dzones = [0, 0]
-        self._pad_evts = [[(None, 0)] * 4 for _ in range(2)]
+        self._pad_evts = [[], []]
+        self._pad_touch_callbacks = [[], []]
         self._pad_revs = [False, False]
 
         self._trig_modes = [TrigModes.NOACTION, TrigModes.NOACTION]
@@ -151,16 +157,6 @@ class EventMapper:
     def _get_uip_idx_by_axisManaged(self, axis, fail=True):
         return self._find_uip_idx(
             lambda uip: uip.axisManaged(axis), f'no uinput_device given to handle axis {axis}', fail
-        )
-
-    def _get_uip_idx_by_relManaged(self, rel, fail=True):
-        return self._find_uip_idx(
-            lambda uip: uip.relManaged(rel), f'no uinput_device given to handle rel {rel}', fail
-        )
-
-    def _get_uip_idx_by_attr_exists(self, attr, fail=True):
-        return self._find_uip_idx(
-            lambda uip: hasattr(uip, attr), f'no uinput_device has attribute {attr}', fail
         )
 
     def _get_uip_idx_by_instance(self, cls, fail=True):
@@ -224,15 +220,19 @@ class EventMapper:
             return True
 
         # Manage long Steam press to exit
+        now = monotonic()
         if btn_add & SCButtons.STEAM == SCButtons.STEAM:
-            self._steam_pressed_time = time()
+            self._steam_pressed_time = now
         if (
             sci.buttons & SCButtons.STEAM == SCButtons.STEAM
-            and time() - self._steam_pressed_time > EXIT_PRESS_DURATION
+            and now - self._steam_pressed_time > EXIT_PRESS_DURATION
         ):
             for uip in self._uips:
                 uip.destroyDevice()
+            self._steam_pressed_time = now
             sc.addExit()
+            # Do not generate more events: it would create the devices again
+            return
 
         # Manage buttons
         for btn, (uip_idx, ev) in self._btn_map.items():
@@ -336,10 +336,8 @@ class EventMapper:
                 haptic = False
 
                 if sci.buttons & on_test == on_test:
-                    # Get callback events
-                    for uip_idx, callback in self._pad_evts[pos]:
-                        if uip_idx is None and callable(callback):
-                            callback(self, pos, xm, ym)
+                    for callback in self._pad_touch_callbacks[pos]:
+                        callback(self, pos, xm, ym)
 
                     dzone = self._pad_dzones[pos]
                     if len(self._pad_evts[pos]) == 4:
@@ -420,10 +418,12 @@ class EventMapper:
             trigval_prev = sci_p.ltrig if pos == Pos.LEFT else sci_p.rtrig
             uip_idx, ev = self._trig_evts[pos]
 
-            if trigval != trigval_prev:
-                if self._trig_axes_callbacks[pos]:
+            if self._trig_axes_callbacks[pos]:
+                if trigval != trigval_prev:
                     self._trig_axes_callbacks[pos](self, pos, trigval)
-                elif self._trig_modes[pos] == TrigModes.AXIS:
+
+            elif self._trig_modes[pos] == TrigModes.AXIS:
+                if trigval != trigval_prev:
                     syn.add(uip_idx)
                     self._uips[uip_idx].axisEvent(ev, trigval)
 
@@ -458,45 +458,69 @@ class EventMapper:
                 l_uip_idx, lev = self._stick_evts[1]
                 b_uip_idx, bev = self._stick_evts[2]
                 r_uip_idx, rev = self._stick_evts[3]
+                hyst, pmax = _STICK_HYSTERESIS, _STICK_PRESS_MAX
 
                 # Top
-                if self._stick_tys is None and y > 0 and y > min(y_p + 2000, 32000):
-                    self._stick_tys = max(0, min(y - 2000, 31000))
+                if self._stick_tys is None and y > 0 and y > min(y_p + hyst, pmax):
+                    self._stick_tys = max(0, min(y - hyst, pmax - hyst // 2))
                     _keypressed(t_uip_idx, tev)
                 elif self._stick_tys is not None and y <= self._stick_tys:
                     self._stick_tys = None
                     _keyreleased(t_uip_idx, tev)
 
                 # Left
-                if self._stick_lxs is None and x < 0 and x < max(x_p - 2000, -32000):
-                    self._stick_lxs = min(0, max(x + 2000, -31000))
+                if self._stick_lxs is None and x < 0 and x < max(x_p - hyst, -pmax):
+                    self._stick_lxs = min(0, max(x + hyst, -pmax + hyst // 2))
                     _keypressed(l_uip_idx, lev)
                 elif self._stick_lxs is not None and x >= self._stick_lxs:
                     self._stick_lxs = None
                     _keyreleased(l_uip_idx, lev)
 
                 # Bottom
-                if self._stick_bys is None and y < 0 and y < max(y_p - 2000, -32000):
-                    self._stick_bys = min(0, max(y + 2000, -31000))
+                if self._stick_bys is None and y < 0 and y < max(y_p - hyst, -pmax):
+                    self._stick_bys = min(0, max(y + hyst, -pmax + hyst // 2))
                     _keypressed(b_uip_idx, bev)
                 elif self._stick_bys is not None and y >= self._stick_bys:
                     self._stick_bys = None
                     _keyreleased(b_uip_idx, bev)
 
                 # Right
-                if self._stick_rxs is None and x > 0 and x > min(x_p + 2000, 32000):
-                    self._stick_rxs = max(0, min(x - 2000, 31000))
+                if self._stick_rxs is None and x > 0 and x > min(x_p + hyst, pmax):
+                    self._stick_rxs = max(0, min(x - hyst, pmax - hyst // 2))
                     _keypressed(r_uip_idx, rev)
                 elif self._stick_rxs is not None and x <= self._stick_rxs:
                     self._stick_rxs = None
                     _keyreleased(r_uip_idx, rev)
 
-            if sci.buttons & SCButtons.LPAD == SCButtons.LPAD:
+            if btn_add & SCButtons.LPAD == SCButtons.LPAD:
                 if self._stick_pressed_callback is not None:
                     self._stick_pressed_callback(self)
 
         for uip_idx in syn:
             self._uips[uip_idx].synEvent()
+
+    def releaseAll(self):
+        """Release every key and reset every axis, to be used before changing mappings"""
+        touched = set()
+        for ev in self._onkeys:
+            uip_idx = self._get_uip_idx_by_keyManaged(ev, fail=False)
+            if uip_idx is not None:
+                self._uips[uip_idx].keyEvent(ev, 0)
+                touched.add(uip_idx)
+        self._onkeys.clear()
+        self._onabs.clear()
+
+        for uip_idx, uip in enumerate(self._uips):
+            if uip.created():
+                for axis in uip.axes():
+                    uip.axisEvent(axis, 0)
+                    touched.add(uip_idx)
+
+        for uip_idx in touched:
+            self._uips[uip_idx].synEvent()
+
+        self._trig_s = [None, None]
+        self._stick_tys = self._stick_lxs = self._stick_bys = self._stick_rxs = None
 
     def setButtonAction(self, btn, key_event):
         uip_idx = self._get_uip_idx_by_keyManaged(key_event)
@@ -543,22 +567,20 @@ class EventMapper:
     def setPadButtonCallback(self, pos, callback, clicked=False):
         """
         Set callback function to be executed when Pad clicked or touched
-        If clicked is False callback will be called with pad, xpos and ypos
-        else with pad and boolean is_pressed
+        If clicked is False callback will be called with evm, pad, xpos and ypos
+        on every touch event, else with evm, pad and boolean is_pressed
 
         @param Pos pos          designate left or right pad
         @param callback         Callback function
         @param bool clicked     callback on touch or on click event
         """
         if not clicked:
-            self._pad_modes[pos] = PadModes.BUTTONTOUCH
-            self._pad_evts[pos].append((None, callback))
+            if self._pad_modes[pos] != PadModes.BUTTONCLICK:
+                self._pad_modes[pos] = PadModes.BUTTONTOUCH
+            self._pad_touch_callbacks[pos].append(callback)
         else:
-            self._pad_modes[pos] = PadModes.BUTTONCLICK
-            if pos == Pos.LEFT:
-                self._btn_map[SCButtons.LPAD] = (None, callback)
-            else:
-                self._btn_map[SCButtons.RPAD] = (None, callback)
+            btn = SCButtons.LPAD if pos == Pos.LEFT else SCButtons.RPAD
+            self._btn_map[btn] = (None, lambda evm, _btn, pressed: callback(evm, pos, pressed))
 
     def setPadAxesAsButtons(self, pos, abs_events, deadzone=0.6, clicked=False, revert=True):
         """

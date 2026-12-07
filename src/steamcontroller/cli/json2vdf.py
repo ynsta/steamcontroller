@@ -22,9 +22,9 @@
 
 """Convert a JSON file back to Steam VDF"""
 
-import argparse
 import json
-import sys
+
+from steamcontroller.cli import run_convert_cli
 
 
 def json2vdf(stream):
@@ -54,24 +54,7 @@ def json2vdf(stream):
 
 def main():
     """Read json and write Steam vdf conversion"""
-    parser = argparse.ArgumentParser(prog='json2vdf', description=main.__doc__)
-    parser.add_argument(
-        '-i',
-        '--input',
-        default=sys.stdin,
-        type=argparse.FileType('r'),
-        help='input json file (stdin if not specified)',
-    )
-    parser.add_argument(
-        '-o',
-        '--output',
-        default=sys.stdout,
-        type=argparse.FileType('w'),
-        help='output vdf file (stdout if not specified)',
-    )
-
-    args = parser.parse_args()
-    args.output.write(json2vdf(args.input))
+    run_convert_cli('json2vdf', main.__doc__, json2vdf, 'json', 'vdf')
 
 
 if __name__ == '__main__':

@@ -3,7 +3,7 @@ Description=SteamController Userland driver
 
 [Service]
 Type=forking
-PIDFile=/tmp/steamcontroller.pid
+PIDFile=/run/steamcontroller.pid
 ExecStart=/usr/local/bin/sc-xbox start
 ExecReload=/usr/local/bin/sc-xbox restart
 ExecStop=/usr/local/bin/sc-xbox stop

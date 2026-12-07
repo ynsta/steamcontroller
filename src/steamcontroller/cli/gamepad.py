@@ -25,11 +25,11 @@
 from steamcontroller import SCButtons
 from steamcontroller.cli import run_daemon_cli
 from steamcontroller.events import EventMapper, Pos
-from steamcontroller.uinput import Axes, Keys
+from steamcontroller.uinput import Axes, Gamepad, Keys
 
 
 def evminit():
-    evm = EventMapper()
+    evm = EventMapper(uinput_devices=(Gamepad(),))
 
     evm.setStickAxes(Axes.ABS_X, Axes.ABS_Y)
     evm.setPadAxes(Pos.RIGHT, Axes.ABS_RX, Axes.ABS_RY)

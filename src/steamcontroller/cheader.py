@@ -23,6 +23,7 @@
 """Minimal C header parser extracting integer ``#define`` values."""
 
 import ast
+import contextlib
 import operator as op
 import os
 import shlex
@@ -53,7 +54,7 @@ def eval_expr(expr):
     """Evaluate a ``#define`` expression using a safe subset of Python grammar."""
 
     def _eval(node):
-        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+        if isinstance(node, ast.Constant) and type(node.value) is int:
             return node.value
         if isinstance(node, ast.BinOp):
             return OPERATORS[type(node.op)](_eval(node.left), _eval(node.right))
@@ -73,107 +74,104 @@ def defines(base, include):
     filename = os.path.normpath(os.path.abspath(os.path.join(base, include)))
     parsed.add(filename)
 
-    sources = [open(filename)]  # noqa: SIM115 - closed once lexing is done
-    lexer = shlex.shlex(sources[0], posix=True)
+    with contextlib.ExitStack() as sources:
+        lexer = shlex.shlex(sources.enter_context(open(filename)), posix=True)
 
-    lexer.whitespace = ' \t\r'
-    lexer.commenters = ''
-    lexer.quotes = '"'
+        lexer.whitespace = ' \t\r'
+        lexer.commenters = ''
+        lexer.quotes = '"'
 
-    out = {}
+        out = {}
 
-    def parse_c_comments(lexer, tok, ntok):
-        if tok != '/' or ntok != '*':
-            return False
-        quotes = lexer.quotes
-        lexer.quotes = ''
-        while True:
-            tok = lexer.get_token()
-            ntok = lexer.get_token()
-            if tok == '*' and ntok == '/':
-                lexer.quotes = quotes
-                break
-            lexer.push_token(ntok)
-        return True
-
-    def parse_cpp_comments(lexer, tok, ntok):
-        if tok != '/' or ntok != '/':
-            return False
-        quotes = lexer.quotes
-        lexer.quotes = ''
-        while True:
-            tok = lexer.get_token()
-            if tok == '\n':
-                lexer.quotes = quotes
-                lexer.push_token(tok)
-                break
-        return True
-
-    while True:
-        tok = lexer.get_token()
-        if not tok:
-            break
-        ntok = lexer.get_token()
-
-        if parse_c_comments(lexer, tok, ntok):
-            continue
-        if parse_cpp_comments(lexer, tok, ntok):
-            continue
-
-        if tok != '\n' or ntok != '#':
-            lexer.push_token(ntok)
-            continue
-
-        tok = lexer.get_token()
-        if tok == 'define':
-            name = lexer.get_token()
-            expr = ''
+        def parse_c_comments(lexer, tok, ntok):
+            if tok != '/' or ntok != '*':
+                return False
+            quotes = lexer.quotes
+            lexer.quotes = ''
             while True:
                 tok = lexer.get_token()
                 ntok = lexer.get_token()
-
-                if parse_c_comments(lexer, tok, ntok):
-                    continue
-                if parse_cpp_comments(lexer, tok, ntok):
-                    continue
-                lexer.push_token(ntok)
-
-                if not tok:
+                if tok == '*' and ntok == '/':
+                    lexer.quotes = quotes
                     break
+                lexer.push_token(ntok)
+            return True
+
+        def parse_cpp_comments(lexer, tok, ntok):
+            if tok != '/' or ntok != '/':
+                return False
+            quotes = lexer.quotes
+            lexer.quotes = ''
+            while True:
+                tok = lexer.get_token()
                 if tok == '\n':
+                    lexer.quotes = quotes
                     lexer.push_token(tok)
                     break
+            return True
 
-                if tok in out:
-                    tok = str(out[tok])
-                expr = expr + tok
-
-            try:
-                val = eval_expr(expr)
-                out[name] = val
-            except (SyntaxError, TypeError):
-                pass
-        elif tok == 'include':
+        while True:
             tok = lexer.get_token()
-            if tok == '<':
-                name = ''
+            if not tok:
+                break
+            ntok = lexer.get_token()
+
+            if parse_c_comments(lexer, tok, ntok):
+                continue
+            if parse_cpp_comments(lexer, tok, ntok):
+                continue
+
+            if tok != '\n' or ntok != '#':
+                lexer.push_token(ntok)
+                continue
+
+            tok = lexer.get_token()
+            if tok == 'define':
+                name = lexer.get_token()
+                expr = ''
                 while True:
                     tok = lexer.get_token()
-                    if tok == '>':
-                        break
-                    name = name + tok
-            else:
-                name = tok
-            filename = os.path.normpath(os.path.abspath(os.path.join(base, name)))
-            if os.path.isfile(filename) and filename not in parsed:
-                parsed.add(filename)
-                sources.append(open(filename))  # noqa: SIM115
-                lexer.push_source(sources[-1])
-        else:
-            lexer.push_token(tok)
+                    ntok = lexer.get_token()
 
-    for source in sources:
-        source.close()
+                    if parse_c_comments(lexer, tok, ntok):
+                        continue
+                    if parse_cpp_comments(lexer, tok, ntok):
+                        continue
+                    lexer.push_token(ntok)
+
+                    if not tok:
+                        break
+                    if tok == '\n':
+                        lexer.push_token(tok)
+                        break
+
+                    if tok in out:
+                        tok = str(out[tok])
+                    expr = expr + tok
+
+                try:
+                    val = eval_expr(expr)
+                    out[name] = val
+                except (SyntaxError, TypeError):
+                    pass
+            elif tok == 'include':
+                tok = lexer.get_token()
+                if tok == '<':
+                    name = ''
+                    while True:
+                        tok = lexer.get_token()
+                        if tok == '>':
+                            break
+                        name = name + tok
+                else:
+                    name = tok
+                filename = os.path.normpath(os.path.abspath(os.path.join(base, name)))
+                if os.path.isfile(filename) and filename not in parsed:
+                    parsed.add(filename)
+                    lexer.push_source(sources.enter_context(open(filename)))
+            else:
+                lexer.push_token(tok)
+
     return out
 
 

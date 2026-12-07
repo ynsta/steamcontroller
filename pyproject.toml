@@ -39,12 +39,6 @@ json2vdf = "steamcontroller.cli.json2vdf:main"
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8"]
 
-[tool.setuptools]
-# libuinput is a plain C shared library loaded with ctypes, not a CPython module.
-ext-modules = [
-    { name = "steamcontroller.libuinput", sources = ["src/steamcontroller/uinput.c"] },
-]
-
 [tool.setuptools.packages.find]
 where = ["src"]
 
@@ -58,7 +52,7 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
-ignore = ["N802", "SIM102"]
+ignore = ["SIM102"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/steamcontroller/uinput.py" = ["E501"]

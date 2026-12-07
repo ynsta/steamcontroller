@@ -57,7 +57,7 @@ def trigger_axes_callback(evm, pos, value):
 
 
 def evminit():
-    evm = EventMapper()
+    evm = EventMapper(uinput_devices=())  # callbacks only, no virtual device
     for btn in (
         SCButtons.STEAM,
         SCButtons.A,

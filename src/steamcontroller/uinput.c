@@ -58,7 +58,8 @@ int uinput_init(
     if (fd < 0)
         return -1;
 
-    strncpy(uidev.name, name, UINPUT_MAX_NAME_SIZE - 1);
+    if (name)
+        strncpy(uidev.name, name, UINPUT_MAX_NAME_SIZE - 1);
     uidev.id.bustype = BUS_USB;
     uidev.id.vendor = vendor;
     uidev.id.product = product;
@@ -139,73 +140,48 @@ int uinput_init(
 }
 
 
-void uinput_key(int fd, __u16 key, __s32 val)
+/* Write one input event, return 0 on success, -1 on error (errno is set) */
+static int emit(int fd, __u16 type, __u16 code, __s32 value)
 {
     struct input_event ev;
 
     memset(&ev, 0, sizeof(ev));
-    ev.type = EV_KEY;
-    ev.code = key;
-    ev.value = val;
-    write(fd, &ev, sizeof(ev));
+    ev.type = type;
+    ev.code = code;
+    ev.value = value;
+    return write(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev) ? 0 : -1;
 }
 
-void uinput_abs(int fd, __u16 abs, __s32 val)
+int uinput_key(int fd, __u16 key, __s32 val)
 {
-    struct input_event ev;
-
-    memset(&ev, 0, sizeof(ev));
-    ev.type = EV_ABS;
-    ev.code = abs;
-    ev.value = val;
-    write(fd, &ev, sizeof(ev));
+    return emit(fd, EV_KEY, key, val);
 }
 
-void uinput_rel(int fd, __u16 rel, __s32 val)
+int uinput_abs(int fd, __u16 abs, __s32 val)
 {
-    struct input_event ev;
-
-    memset(&ev, 0, sizeof(ev));
-    ev.type = EV_REL;
-    ev.code = rel;
-    ev.value = val;
-    write(fd, &ev, sizeof(ev));
+    return emit(fd, EV_ABS, abs, val);
 }
 
-void uinput_scan(int fd, __s32 val)
+int uinput_rel(int fd, __u16 rel, __s32 val)
 {
-    struct input_event ev;
-
-    memset(&ev, 0, sizeof(ev));
-    ev.type = EV_MSC;
-    ev.code = MSC_SCAN;
-    ev.value = val;
-    write(fd, &ev, sizeof(ev));
+    return emit(fd, EV_REL, rel, val);
 }
 
-void uinput_set_delay_period(int fd, __s32 delay, __s32 period)
+int uinput_scan(int fd, __s32 val)
 {
-    struct input_event ev;
-
-    memset(&ev, 0, sizeof(ev));
-    ev.type = EV_REP;
-    ev.code = REP_DELAY;
-    ev.value = delay;
-    write(fd, &ev, sizeof(ev));
-    ev.code = REP_PERIOD;
-    ev.value = period;
-    write(fd, &ev, sizeof(ev));
+    return emit(fd, EV_MSC, MSC_SCAN, val);
 }
 
-void uinput_syn(int fd)
+int uinput_set_delay_period(int fd, __s32 delay, __s32 period)
 {
-    struct input_event ev;
+    if (emit(fd, EV_REP, REP_DELAY, delay) < 0)
+        return -1;
+    return emit(fd, EV_REP, REP_PERIOD, period);
+}
 
-    memset(&ev, 0, sizeof(ev));
-    ev.type = EV_SYN;
-    ev.code = SYN_REPORT;
-    ev.value = 0;
-    write(fd, &ev, sizeof(ev));
+int uinput_syn(int fd)
+{
+    return emit(fd, EV_SYN, SYN_REPORT, 0);
 }
 
 void uinput_destroy(int fd)

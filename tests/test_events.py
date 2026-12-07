@@ -156,20 +156,111 @@ def test_long_steam_press_exits(gamepad, monkeypatch):
     import steamcontroller.events as events
 
     now = [100.0]
-    monkeypatch.setattr(events, 'time', lambda: now[0])
+    monkeypatch.setattr(events, 'monotonic', lambda: now[0])
     evm = EventMapper(uinput_devices=(gamepad,))
+    evm.setStickAxes(sui.Axes.ABS_X, sui.Axes.ABS_Y)
     sc = FakeController()
 
     evm.process(sc, sci(buttons=SCButtons.STEAM))
     assert not sc.exit
     now[0] += events.EXIT_PRESS_DURATION + 0.1
-    evm.process(sc, sci(buttons=SCButtons.STEAM))
+    evm.process(sc, sci(buttons=SCButtons.STEAM, lpad_x=1000))
 
     assert sc.exit
-    assert ('destroy',) in gamepad.events
+    # devices are destroyed and no event is generated after (it would create them again)
+    assert gamepad.events[-1] == ('destroy',)
 
 
 def test_unmanaged_key_raises(gamepad):
     evm = EventMapper(uinput_devices=(gamepad,))
     with pytest.raises(RuntimeError, match='no uinput_device'):
         evm.setButtonAction(SCButtons.A, sui.Keys.KEY_ENTER)
+
+
+def test_pad_click_callback_receives_pad_and_does_not_crash(gamepad):
+    evm = EventMapper(uinput_devices=(gamepad,))
+    calls = []
+    evm.setPadButtonCallback(
+        Pos.RIGHT, lambda _evm, pad, pressed: calls.append((pad, pressed)), clicked=True
+    )
+    clicked = SCButtons.RPAD | SCButtons.RPADTOUCH
+
+    evm.process(FakeController(), sci(buttons=clicked, rpad_x=100))
+    evm.process(FakeController(), sci(buttons=0))
+
+    assert calls == [(Pos.RIGHT, True), (Pos.RIGHT, False)]
+
+
+def test_pad_touch_callback_with_axes_buttons(gamepad):
+    evm = EventMapper(uinput_devices=(gamepad,))
+    touches = []
+    evm.setPadAxesAsButtons(Pos.LEFT, [sui.Axes.ABS_HAT0X, sui.Axes.ABS_HAT0Y])
+    evm.setPadButtonCallback(Pos.LEFT, lambda _evm, pad, x, y: touches.append(pad))
+
+    evm.process(FakeController(), sci(buttons=SCButtons.LPADTOUCH, lpad_x=0, lpad_y=30000))
+
+    assert touches == [Pos.LEFT]
+    assert ('abs', sui.Axes.ABS_HAT0Y, -1) in gamepad.events  # axes still active
+
+
+def test_trigger_button_press_and_release(gamepad):
+    evm = EventMapper(uinput_devices=(gamepad,))
+    evm.setTrigButton(Pos.LEFT, sui.Keys.BTN_A)
+    sc = FakeController()
+
+    for value in (0, 30, 80, 150, 255, 255, 100, 0):
+        evm.process(sc, sci(ltrig=value))
+
+    keys = [ev for ev in gamepad.events if ev[0] == 'key']
+    assert keys == [('key', sui.Keys.BTN_A, 1), ('key', sui.Keys.BTN_A, 0)]
+
+
+def test_stick_buttons_diagonal_and_slow_push():
+    keyboard = FakeDevice(
+        keys=[sui.Keys.KEY_UP, sui.Keys.KEY_LEFT, sui.Keys.KEY_DOWN, sui.Keys.KEY_RIGHT]
+    )
+    evm = EventMapper(uinput_devices=(keyboard,))
+    evm.setStickButtons([sui.Keys.KEY_UP, sui.Keys.KEY_LEFT, sui.Keys.KEY_DOWN, sui.Keys.KEY_RIGHT])
+    sc = FakeController()
+
+    # slow push toward top-right, 1000 per packet, up to the 23170 diagonal
+    for value in range(0, 23171, 1000):
+        evm.process(sc, sci(lpad_x=value, lpad_y=value))
+    evm.process(sc, sci(lpad_x=0, lpad_y=0))
+
+    assert [ev for ev in keyboard.events if ev[0] == 'key'] == [
+        ('key', sui.Keys.KEY_UP, 1),
+        ('key', sui.Keys.KEY_RIGHT, 1),
+        ('key', sui.Keys.KEY_UP, 0),
+        ('key', sui.Keys.KEY_RIGHT, 0),
+    ]
+
+
+def test_stick_pressed_callback_called_once_per_press(gamepad):
+    evm = EventMapper(uinput_devices=(gamepad,))
+    calls = []
+    evm.setStickPressedCallback(lambda _evm: calls.append(1))
+
+    for _ in range(3):
+        evm.process(FakeController(), sci(buttons=SCButtons.LPAD))
+
+    assert calls == [1]
+
+
+def test_release_all(gamepad):
+    gamepad._fd = 1  # pretend the device exists
+    evm = EventMapper(uinput_devices=(gamepad,))
+    evm.setButtonAction(SCButtons.A, sui.Keys.BTN_A)
+    evm.process(FakeController(), sci(buttons=SCButtons.A))
+    gamepad.events.clear()
+
+    evm.releaseAll()
+    gamepad._fd = None
+
+    assert ('key', sui.Keys.BTN_A, 0) in gamepad.events
+    assert ('abs', sui.Axes.ABS_X, 0) in gamepad.events
+    assert gamepad.events[-1] == ('syn',)
+    # the next press is generated again
+    evm.process(FakeController(), sci(buttons=0))
+    evm.process(FakeController(), sci(buttons=SCButtons.A))
+    assert gamepad.events[-2] == ('key', sui.Keys.BTN_A, 1)

@@ -24,12 +24,13 @@ import contextlib
 from collections import deque, namedtuple
 from enum import IntEnum
 from struct import pack, unpack
-from threading import Event, Thread
-from time import sleep, time
+from time import monotonic, sleep
 
 import usb1
 
 VENDOR_ID = 0x28DE
+WIRED_PID = 0x1102
+WIRELESS_PID = 0x1142
 # Wired controller first, then the four slots of the wireless dongle.
 PRODUCT_ID = [0x1102, 0x1142, 0x1142, 0x1142, 0x1142]
 ENDPOINT = [3, 2, 3, 4, 5]
@@ -127,8 +128,7 @@ class SteamController:
         is connected or when it disconnects
         """
         self._handle = None
-        self._timer = None
-        self._timer_stop = Event()
+        self._replay = False
         self._cb = callback
         self._cb_args = callback_args
         self._cmsg = deque()
@@ -141,6 +141,30 @@ class SteamController:
             if not keep_alive:
                 raise
 
+    @staticmethod
+    def _claim(handle, ccidx):
+        """Claim the controller HID interface ``ccidx``, return True on success"""
+        claimed = False
+        try:
+            for inter in handle.getDevice()[0]:
+                for setting in inter:
+                    number = setting.getNumber()
+                    # Detach every kernel driver (keyboard and mouse emulation)
+                    if handle.kernelDriverActive(number):
+                        handle.detachKernelDriver(number)
+                    if (
+                        not claimed
+                        and number == ccidx
+                        and setting.getClass() == 3
+                        and setting.getSubClass() == 0
+                        and setting.getProtocol() == 0
+                    ):
+                        handle.claimInterface(number)
+                        claimed = True
+        except usb1.USBErrorBusy:
+            return False
+        return claimed
+
     def _open(self):
         found = []
         for pid, endpoint, ccidx in zip(PRODUCT_ID, ENDPOINT, CONTROLIDX, strict=True):
@@ -151,37 +175,18 @@ class SteamController:
         if not found:
             raise ValueError('No SteamController Device found')
 
-        claimed = False
-        for i, (handle, pid, endpoint, ccidx) in enumerate(found):
-            self._ccidx = ccidx
-            self._handle = handle
-            self._pid = pid
-            self._endpoint = endpoint
-            cfg = handle.getDevice()[0]
+        chosen = None
+        for handle, pid, endpoint, ccidx in found:
+            if chosen is None and self._claim(handle, ccidx):
+                chosen = (handle, pid, endpoint, ccidx)
+            else:
+                handle.close()
 
-            try:
-                for inter in cfg:
-                    for setting in inter:
-                        number = setting.getNumber()
-                        if handle.kernelDriverActive(number):
-                            handle.detachKernelDriver(number)
-                        if (
-                            setting.getClass() == 3
-                            and setting.getSubClass() == 0
-                            and setting.getProtocol() == 0
-                            and number == i + 1
-                        ):
-                            handle.claimInterface(number)
-                            self._number = number
-                            claimed = True
-            except usb1.USBErrorBusy:
-                claimed = False
-
-            if claimed:
-                break
-
-        if not claimed:
+        if chosen is None:
             raise ValueError('All SteamController are busy')
+
+        self._handle, self._pid, self._endpoint, self._ccidx = chosen
+        self._number = self._ccidx
 
         self._transfer_list = []
         transfer = self._handle.getTransfer()
@@ -195,15 +200,14 @@ class SteamController:
 
         self._period = LPERIOD
         self._tup = None
-        self._lastusb = time()
+        self._lastusb = monotonic()
 
         # The wired controller only reports changes: replay the last input
         # periodically so time based effects (mouse inertia...) keep running.
-        if self._pid == 0x1102:
-            self._start_timer()
+        self._replay = self._pid == WIRED_PID
+        self._next_replay = self._lastusb + self._period
 
         # Disable Haptic auto feedback
-
         self._ctx.handleEvents()
         self._sendControl(pack('>I', 0x81000000))
         self._ctx.handleEvents()
@@ -214,20 +218,25 @@ class SteamController:
         self._ctx.handleEvents()
 
     def _close(self):
-        self._stop_timer()
+        self._replay = False
         if self._handle:
-            self._sendControl(EXITCMD)
-            self._handle.releaseInterface(self._number)
-            self._handle.resetDevice()
-            self._handle.close()
-            self._handle = None
+            handle, self._handle = self._handle, None
+            try:
+                self._sendControl(EXITCMD, handle=handle)
+                handle.releaseInterface(self._number)
+                # Resetting the dongle would disconnect the other controllers
+                if self._pid == WIRED_PID:
+                    handle.resetDevice()
+            finally:
+                handle.close()
 
     def __del__(self):
-        if hasattr(self, '_timer_stop'):
-            self._close()
+        if hasattr(self, '_handle'):
+            with contextlib.suppress(usb1.USBError):
+                self._close()
 
-    def _sendControl(self, data, timeout=0):
-        self._handle.controlWrite(
+    def _sendControl(self, data, timeout=0, handle=None):
+        (handle or self._handle).controlWrite(
             request_type=0x21,
             request=0x09,
             value=0x0300,
@@ -266,7 +275,7 @@ class SteamController:
         if self._tup is None:
             return
 
-        self._lastusb = time()
+        self._lastusb = monotonic()
 
         self._invoke_callback()
 
@@ -278,22 +287,8 @@ class SteamController:
         else:
             self._cb(self, self._tup)
 
-    def _start_timer(self):
-        self._stop_timer()
-        self._timer_stop = Event()
-        self._timer = Thread(target=self._timer_loop, args=(self._timer_stop,), daemon=True)
-        self._timer.start()
-
-    def _stop_timer(self):
-        self._timer_stop.set()
-        self._timer = None
-
-    def _timer_loop(self, stop):
-        while not stop.wait(self._period):
-            self._callbackTimer()
-
     def _callbackTimer(self):
-        elapsed = time() - self._lastusb
+        elapsed = monotonic() - self._lastusb
 
         if elapsed > DURATION:
             self._period = LPERIOD
@@ -303,6 +298,18 @@ class SteamController:
 
         self._invoke_callback()
 
+    def _poll(self):
+        """Handle USB events, then replay the last input if it is time to"""
+        if not self._replay:
+            self._ctx.handleEventsTimeout(LPERIOD)
+            return
+
+        self._ctx.handleEventsTimeout(max(0.0, self._next_replay - monotonic()))
+        now = monotonic()
+        if self._replay and now >= self._next_replay:
+            self._callbackTimer()
+            self._next_replay = now + self._period
+
     def run(self):
         """Function to run in order to process USB events"""
         if not (self._handle or self.keep_alive):
@@ -310,10 +317,13 @@ class SteamController:
         try:
             while True:
                 while any(x.isSubmitted() for x in self._transfer_list):
-                    self._ctx.handleEvents()
-                    if self._cmsg:
+                    self._poll()
+                    while self._cmsg:
                         cmsg = self._cmsg.pop()
                         if cmsg == EXITCMD and not self.keep_alive:
+                            # _close sends EXITCMD to switch the controller off
+                            with contextlib.suppress(usb1.USBError):
+                                self._close()
                             return
                         self._sendControl(cmsg)
                 with contextlib.suppress(usb1.USBError):
@@ -326,7 +336,19 @@ class SteamController:
         except usb1.USBErrorInterrupted:
             pass
 
-    def handleEvents(self):
-        """Function to run in order to handle USB events"""
+    def handleEvents(self, timeout=None):
+        """
+        Handle pending USB events, to be used instead of run() in custom loops
+
+        @param float timeout    maximum wait in seconds, None to block
+        """
         if self._handle and self._ctx:
-            self._ctx.handleEvents()
+            if timeout is None:
+                self._ctx.handleEvents()
+            else:
+                self._ctx.handleEventsTimeout(timeout)
+
+    def close(self):
+        """Switch the controller off and release the USB interface"""
+        with contextlib.suppress(usb1.USBError):
+            self._close()

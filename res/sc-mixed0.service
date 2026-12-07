@@ -3,7 +3,7 @@ Description=SteamController Userland driver
 
 [Service]
 Type=forking
-PIDFile=/tmp/steamcontroller0.pid
+PIDFile=/run/steamcontroller0.pid
 ExecStart=/usr/local/bin/sc-mixed -i0 start
 ExecReload=/usr/local/bin/sc-mixed -i0 restart
 ExecStop=/usr/local/bin/sc-mixed -i0 stop

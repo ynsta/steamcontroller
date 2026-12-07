@@ -27,11 +27,13 @@ import time
 from collections import deque
 
 import pyqtgraph as pg
+from pyqtgraph.Qt import QtCore
 
 from steamcontroller import SCStatus, SteamController
 
 IMU_FIELDS = ('gpitch', 'groll', 'gyaw', 'q1', 'q2', 'q3', 'q4')
 HISTORY = 10.0  # seconds of data kept on screen
+GYRO_ON = (0x87153284, 0x03180000, 0x31020008, 0x07000707, 0x00301400, 0x2F010000)
 
 
 def main():
@@ -76,29 +78,21 @@ def main():
         for name in IMU_FIELDS:
             curves[name].setData(times, [getattr(s, name) for _, s in samples])
 
-    running = True
-
-    def close_event(event):
-        nonlocal running
-        running = False
-        event.accept()
-
-    win.closeEvent = close_event
-
     sc = SteamController(callback=update)
-    sc.handleEvents()
-    # Enable gyro
-    sc._sendControl(
-        struct.pack('>6I', 0x87153284, 0x03180000, 0x31020008, 0x07000707, 0x00301400, 0x2F010000)
-    )
-    app.processEvents()
-
     try:
-        while running:
-            sc.handleEvents()
-            app.processEvents()
+        sc.handleEvents(timeout=0)
+        # Enable gyro
+        sc._sendControl(struct.pack('>6I', *GYRO_ON))
+
+        # Poll USB from the Qt event loop: callbacks run in the GUI thread
+        timer = QtCore.QTimer()
+        timer.timeout.connect(lambda: sc.handleEvents(timeout=0))
+        timer.start(5)
+        app.exec()
     except KeyboardInterrupt:
         pass
+    finally:
+        sc.close()
     print('Bye')
 
 

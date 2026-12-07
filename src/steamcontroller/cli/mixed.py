@@ -77,22 +77,22 @@ def set_evm_desktop(evm):
     evm.setButtonAction(SCButtons.RPAD, Keys.KEY_SPACE)
 
 
-pad = True
-
-
-def toggle_callback(evm, btn, pressed):
-    global pad
-    if not pressed:
-        if pad:
-            set_evm_desktop(evm)
-        else:
-            set_evm_pad(evm)
-        pad = not pad
-
-
 def evminit():
     evm = EventMapper()
     set_evm_pad(evm)
+    pad_mode = True
+
+    def toggle_callback(evm, btn, pressed):
+        nonlocal pad_mode
+        if not pressed:
+            # Release what the previous mapping holds before switching
+            evm.releaseAll()
+            if pad_mode:
+                set_evm_desktop(evm)
+            else:
+                set_evm_pad(evm)
+            pad_mode = not pad_mode
+
     evm.setButtonCallback(SCButtons.STEAM, toggle_callback)
     return evm
 

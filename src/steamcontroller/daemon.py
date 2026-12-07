@@ -49,7 +49,7 @@ class Daemon:
         # Decouple from parent environment
         os.chdir('/')
         os.setsid()
-        os.umask(0)
+        os.umask(0o022)
 
         # Do second fork
         try:
@@ -71,27 +71,34 @@ class Daemon:
 
         # Write pidfile
         atexit.register(self.delpid)
+        # Exit through SystemExit on SIGTERM so atexit and finally blocks run
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
         with open(self.pidfile, 'w+') as pidf:
             pidf.write(f'{os.getpid()}\n')
 
     def delpid(self):
         """Delete pid file"""
-        os.remove(self.pidfile)
+        if os.path.exists(self.pidfile):
+            os.remove(self.pidfile)
 
     def start(self):
         """Start the daemon."""
         # Check for a pidfile to see if the daemon is already running
-        if _read_pid(self.pidfile):
+        pid = _read_pid(self.pidfile)
+        if pid and psutil.pid_exists(pid):
             sys.stderr.write(f'pidfile {self.pidfile} already exist. Daemon already running?\n')
             sys.exit(1)
+        if os.path.exists(self.pidfile):
+            sys.stderr.write(f'removing stale pidfile {self.pidfile}\n')
+            os.remove(self.pidfile)
 
         # Start the daemon
         self.daemonize()
         syslog.syslog(syslog.LOG_INFO, f'{_prog_name()}: started')
         while True:
             # Check if Steam is running
-            if not any(p.name() == 'steam' for p in psutil.process_iter(['name'])):
+            if not any(p.info['name'] == 'steam' for p in psutil.process_iter(['name'])):
                 try:
                     self.run()
                 except Exception as err:

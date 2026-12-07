@@ -22,9 +22,9 @@
 
 """Convert a Steam VDF file to JSON"""
 
-import argparse
-import sys
 from shlex import shlex
+
+from steamcontroller.cli import run_convert_cli
 
 
 def vdf2json(stream):
@@ -58,31 +58,14 @@ def vdf2json(stream):
                 jbuf += _istr(indent, tok + ': ' + ntok)
                 ntok = lex.get_token()
                 lex.push_token(ntok)
-                if ntok != '}':
+                if ntok and ntok != '}':
                     jbuf += ','
                 jbuf += '\n'
 
 
 def main():
     """Read Steam vdf and write json compatible conversion"""
-    parser = argparse.ArgumentParser(prog='vdf2json', description=main.__doc__)
-    parser.add_argument(
-        '-i',
-        '--input',
-        default=sys.stdin,
-        type=argparse.FileType('r'),
-        help='input vdf file (stdin if not specified)',
-    )
-    parser.add_argument(
-        '-o',
-        '--output',
-        default=sys.stdout,
-        type=argparse.FileType('w'),
-        help='output json file (stdout if not specified)',
-    )
-
-    args = parser.parse_args()
-    args.output.write(vdf2json(args.input))
+    run_convert_cli('vdf2json', main.__doc__, vdf2json, 'vdf', 'json')
 
 
 if __name__ == '__main__':

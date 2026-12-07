@@ -220,12 +220,12 @@ def _load_lib():
                 ctypes.c_char_p,
             ],
         ),
-        'uinput_key': (None, [c_int, u16, s32]),
-        'uinput_abs': (None, [c_int, u16, s32]),
-        'uinput_rel': (None, [c_int, u16, s32]),
-        'uinput_scan': (None, [c_int, s32]),
-        'uinput_set_delay_period': (None, [c_int, s32, s32]),
-        'uinput_syn': (None, [c_int]),
+        'uinput_key': (c_int, [c_int, u16, s32]),
+        'uinput_abs': (c_int, [c_int, u16, s32]),
+        'uinput_rel': (c_int, [c_int, u16, s32]),
+        'uinput_scan': (c_int, [c_int, s32]),
+        'uinput_set_delay_period': (c_int, [c_int, s32, s32]),
+        'uinput_syn': (c_int, [c_int]),
         'uinput_destroy': (None, [c_int]),
     }
     for name, (restype, argtypes) in prototypes.items():
@@ -356,6 +356,14 @@ class UInput:
         """
         self._get_lib().uinput_set_delay_period(self._device_fd(), delay, period)
 
+    def created(self):
+        """Return True if the uinput device exists"""
+        return self._fd is not None
+
+    def axes(self):
+        """Return the managed axes (ABS_*)"""
+        return list(self._a)
+
     def keyManaged(self, ev):
         return ev in self._managed_keys
 
@@ -445,14 +453,14 @@ class Mouse(UInput):
         self._dy = 0.0
         self._xvel = 0.0
         self._yvel = 0.0
-        self._lastTime = time.time()
+        self._lastTime = time.monotonic()
         self.updateParams()
 
         self._scr_dx = 0.0
         self._scr_dy = 0.0
         self._scr_xvel = 0.0
         self._scr_yvel = 0.0
-        self._scr_lastTime = time.time()
+        self._scr_lastTime = time.monotonic()
         self.updateScrollParams()
 
     def updateParams(
@@ -539,7 +547,7 @@ class Mouse(UInput):
         @return float           absolute distance moved this tick
         """
         # Compute time step
-        _tmp = time.time()
+        _tmp = time.monotonic()
         dt = _tmp - self._lastTime
         self._lastTime = _tmp
 
@@ -571,8 +579,9 @@ class Mouse(UInput):
                 self._xvel = 0.0
                 self._yvel = 0.0
 
-            self._xvel_dq.append(dx * self._radscale / dt)
-            self._yvel_dq.append(dy * self._radscale / dt)
+            if dt > 0:
+                self._xvel_dq.append(dx * self._radscale / dt)
+                self._yvel_dq.append(dy * self._radscale / dt)
 
         else:
             # Free movement update velocity and compute movement
@@ -620,7 +629,7 @@ class Mouse(UInput):
         @return float           absolute distance moved this tick
         """
         # Compute time step
-        _tmp = time.time()
+        _tmp = time.monotonic()
         dt = _tmp - self._scr_lastTime
         self._scr_lastTime = _tmp
 
@@ -653,8 +662,9 @@ class Mouse(UInput):
                 self._scr_xvel = 0.0
                 self._scr_yvel = 0.0
 
-            self._scr_xvel_dq.append(dx * self._scr_radscale / dt)
-            self._scr_yvel_dq.append(dy * self._scr_radscale / dt)
+            if dt > 0:
+                self._scr_xvel_dq.append(dx * self._scr_radscale / dt)
+                self._scr_yvel_dq.append(dy * self._scr_radscale / dt)
 
         else:
             # Free movement update velocity and compute movement
@@ -696,8 +706,8 @@ class Keyboard(UInput):
     """
     Keyboard uinput class, create a keyboard device.
 
-    pressEvent permit to generate a key pressed and with scan events
-    releaseEvent permit to generate a key released and with scan events
+    keyEvent queues key presses and releases, synEvent generates them with
+    their scan codes.
 
     auto-repeat delay and period are preset respectively to 250ms and 33ms
     setDelayPeriod permits to update these values
@@ -714,17 +724,33 @@ class Keyboard(UInput):
             rels=[],
             keyboard=True,
         )
-        self.setDelayPeriod(250, 33)
-        self._dx = 0.0
+        self._delay = 250
+        self._period = 33
         self._pressed = set()
         self._to_press = []
         self._to_release = []
+
+    def createDevice(self):
+        super().createDevice()
+        super().setDelayPeriod(self._delay, self._period)
+
+    def setDelayPeriod(self, delay, period):
+        """
+        Update auto-repeat delay and period, applied when the device is created
+
+        @param int delay        delay in ms
+        @param int period       period is ms
+        """
+        self._delay = delay
+        self._period = period
+        if self.created():
+            super().setDelayPeriod(delay, period)
 
     def keyEvent(self, key, val):
         """
         Queue up key presses and releases to be handled in syn callback
 
-        @param int axis         key or btn event (KEY_* or BTN_*)
+        @param int key          key or btn event (KEY_* or BTN_*)
         @param int val          event value
         """
         if val:
@@ -742,7 +768,7 @@ class Keyboard(UInput):
         new = [k for k in keys if k not in self._pressed]
         for i in new:
             self.scanEvent(scans[i])
-            self.keyEvent(i, 1)
+            super().keyEvent(i, 1)
         if new:
             super().synEvent()
             self._pressed |= set(new)
@@ -758,7 +784,7 @@ class Keyboard(UInput):
         rem = [k for k in keys if k in self._pressed] if keys else list(self._pressed)
         for i in rem:
             self.scanEvent(scans[i])
-            self.keyEvent(i, 0)
+            super().keyEvent(i, 0)
         if rem:
             super().synEvent()
             self._pressed -= set(rem)

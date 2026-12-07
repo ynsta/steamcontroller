@@ -25,17 +25,6 @@
 from importlib.machinery import EXTENSION_SUFFIXES
 
 
-def static_vars(**kwargs):
-    """Decorator adding static attributes to a function."""
-
-    def decorate(func):
-        for key, value in kwargs.items():
-            setattr(func, key, value)
-        return func
-
-    return decorate
-
-
 def get_so_extensions():
     """Return the shared object suffixes usable by this interpreter."""
     yield from EXTENSION_SUFFIXES
